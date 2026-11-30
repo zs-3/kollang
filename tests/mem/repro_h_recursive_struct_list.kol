@@ -1,0 +1,10 @@
+type Node
+    name: str
+    children: [Node]
+end
+
+fn main()
+    let root = Node(name: "recursive-node-owned-string", children: [])
+    let copied = root
+    print(copied.children.len())
+end
