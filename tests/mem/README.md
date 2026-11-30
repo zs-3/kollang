@@ -17,6 +17,8 @@ these separately from the ordinary suite without weakening existing tests.
 | (j) owned list pop | Remove a struct containing a heap string | Transfer the removed element to the caller without leak or double drop |
 | (k) loop condition ownership | Fresh owned arguments in a short-circuit while condition | Run condition preludes on each iteration and preserve short-circuiting |
 | (l) string method temporaries | Fresh string receivers and arguments to methods | Drop temporary receivers/arguments after method execution |
+| (m) fresh list receiver | Use a new string list to call `.len()` | Drop the temporary list and its elements after the call |
+| (n) fresh struct receiver | Call a method on a newly constructed struct | Drop the temporary receiver after the method returns |
 
 Never remove or weaken these fixtures to make a gate pass. Fixed defects must
 continue to pass output checks and sanitizer checks.
