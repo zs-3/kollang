@@ -55,6 +55,7 @@ class Codegen:
         self.current_type_name: Optional[str] = None
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
+        self._suppress_owned_call_lowering = 0
         self.loop_scope_depths: List[int] = []
 
     def _push_scope(self):
@@ -2068,6 +2069,41 @@ class Codegen:
         self.indent_level -= 1
         self._emit("}")
 
+    def _gen_owned_call(self, callee_name: str, args: List[ASTNode], return_key: str) -> str:
+        """Drop fresh owned arguments after a call; parameters are borrowed."""
+        arg_values = []
+        owned_args = []
+        for arg in args:
+            value = self._gen_expr(arg)
+            key = self._infer_expr_type(arg)
+            if (self._suppress_owned_call_lowering == 0
+                    and self._owns_value(key)
+                    and not self._is_borrowed_expr(arg)):
+                temp = self._temp_var("call_arg")
+                self._emit(f"{self._ctype_of_key(key)} {temp} = {value};")
+                arg_values.append(temp)
+                owned_args.append((temp, key))
+            else:
+                arg_values.append(value)
+
+        call_expr = f"{callee_name}({', '.join(arg_values)})"
+        if not owned_args or self._suppress_owned_call_lowering:
+            return call_expr
+
+        if return_key == "void":
+            self._emit(f"{call_expr};")
+            for temp, key in reversed(owned_args):
+                for line in self._drop_owned_value(temp, key):
+                    self._emit(line)
+            return ""
+
+        result_temp = self._temp_var("call_result")
+        self._emit(f"{self._ctype_of_key(return_key)} {result_temp} = {call_expr};")
+        for temp, key in reversed(owned_args):
+            for line in self._drop_owned_value(temp, key):
+                self._emit(line)
+        return result_temp
+
     def _gen_expr(self, expr: ASTNode) -> str:
         if isinstance(expr, IntLit):
             return str(expr.value)
@@ -2441,6 +2477,13 @@ class Codegen:
 
             else:
                 callee_name = self._gen_expr(expr.callee)
+
+            if (isinstance(expr.callee, Ident)
+                    and fn_name not in self.extern_fns
+                    and fn_name in self.func_ret_types
+                    and fn_name not in self.fallible_fns
+                    and self._suppress_owned_call_lowering == 0):
+                return self._gen_owned_call(callee_name, expr.args, self.func_ret_types[fn_name])
 
             arg_strs = [self._gen_expr(a) for a in expr.args]
             return f"{callee_name}({', '.join(arg_strs)})"
