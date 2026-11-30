@@ -1,0 +1,11 @@
+fn predicate(value: str) -> bool
+    return value.len() > 0
+end
+
+fn main()
+    mut i = 0
+    while i < 2 and predicate("loop condition argument is owned")
+        i = i + 1
+    end
+    print(i)
+end
