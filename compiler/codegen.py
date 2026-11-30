@@ -769,9 +769,14 @@ class Codegen:
             self._pop_and_emit_cleanup()
             self.indent_level -= 1
 
+            # Emit each elif inside the previous branch's else block. This
+            # keeps any compiler-generated argument temporaries inside the
+            # branch where the condition is evaluated.
             for elif_cond, elif_body in stmt.elif_branches:
+                self._emit("} else {")
+                self.indent_level += 1
                 e_cond = self._gen_expr(elif_cond)
-                self._emit(f"}} else if ({e_cond}) {{")
+                self._emit(f"if ({e_cond}) {{")
                 self.indent_level += 1
                 self._push_scope()
                 for s in elif_body:
@@ -788,7 +793,10 @@ class Codegen:
                 self._pop_and_emit_cleanup()
                 self.indent_level -= 1
 
-            self._emit("}")
+            for i in range(len(stmt.elif_branches) + 1):
+                self._emit("}")
+                if i < len(stmt.elif_branches):
+                    self.indent_level -= 1
 
         elif isinstance(stmt, MatchStmt):
             val_var = self._temp_var("match")
@@ -984,7 +992,12 @@ class Codegen:
             self._gen_select(stmt, current_fn_fallible, current_fn_optional, opt_ret_kind)
 
         elif isinstance(stmt, WhileStmt):
+            # A while condition is re-evaluated each iteration. Keep calls
+            # expression-only here rather than hoisting their prelude outside
+            # the loop body.
+            self._suppress_owned_call_lowering += 1
             cond = self._gen_expr(stmt.condition)
+            self._suppress_owned_call_lowering -= 1
             self._emit(f"while ({cond}) {{")
             self.indent_level += 1
             self.loop_scope_depths.append(len(self.scope_stack))
@@ -2175,12 +2188,20 @@ class Codegen:
             return f'kol_str_create("{fmt_str}")'
 
         if isinstance(expr, BinOp):
-            left = self._gen_expr(expr.left)
-            right = self._gen_expr(expr.right)
+            op = expr.op
+            if op in ("and", "or"):
+                # Preserve short-circuit evaluation; call argument cleanup
+                # preambles must not eagerly evaluate the RHS.
+                self._suppress_owned_call_lowering += 1
+                left = self._gen_expr(expr.left)
+                right = self._gen_expr(expr.right)
+                self._suppress_owned_call_lowering -= 1
+            else:
+                left = self._gen_expr(expr.left)
+                right = self._gen_expr(expr.right)
             l_type = self._infer_expr_type(expr.left)
             r_type = self._infer_expr_type(expr.right)
             is_str_cmp = (l_type == "str" or r_type == "str")
-            op = expr.op
             if l_type == "str" and r_type == "str" and op == "+":
                 tmp_l = self._temp_var("str_l")
                 tmp_r = self._temp_var("str_r")
