@@ -684,47 +684,61 @@ class Codegen:
                     target_safe = self._safe_c_name(stmt.target.name)
                     self._emit(f"kol_str_append(&{target_safe}, {right_val});")
                     return
-            if (isinstance(stmt.target, Ident) and stmt.op == "="
-                    and self.var_types.get(stmt.target.name, "").startswith("list")
-                    and self._is_local_var(stmt.target.name)):
-                # reassigning an array: build the new value, free the old one, move in
-                tkey = self.var_types[stmt.target.name]
-                tname_c = self._safe_c_name(stmt.target.name)
-                if isinstance(stmt.value, ListExpr) and not stmt.value.elements:
-                    self.list_type_hint = tkey
-                new_c = self._gen_expr(stmt.value)
-                self.list_type_hint = None
-                if self._is_borrowed(stmt.value):
-                    new_c = self._array_clone_expr(new_c, tkey)
-                tmp_arr = self._temp_var("assign_arr")
-                self._emit(f"kol_array_t {tmp_arr} = {new_c};")
-                self._emit(self._array_free_stmt(tname_c, tkey))
-                self._emit(f"{tname_c} = {tmp_arr};")
-                return
-            if (isinstance(stmt.target, IndexExpr) and stmt.op == "="
-                    and self._infer_expr_type(stmt.target.target) == "list_str"):
-                arr_c = self._gen_expr(stmt.target.target)
-                idx_c = self._gen_expr(stmt.target.index)
-                new_c = self._gen_expr(stmt.value)
-                tmp_s = self._temp_var("set_str")
-                self._emit(f"KolStr {tmp_s} = {new_c};")
-                if self._is_borrowed(stmt.value):
-                    self._emit(f"kol_arc_retain_str({tmp_s});")
-                line_no = stmt.location.line if stmt.location else 0
-                self._emit(f'kol_array_set_str(&{arr_c}, (size_t)({idx_c}), {tmp_s}, "{self.filename}", {line_no});')
-                return
+
+            if stmt.op == "=" and isinstance(stmt.target, Ident) and stmt.target.name in self.var_types:
+                target_key = self.var_types[stmt.target.name]
+                if self._owns_value(target_key):
+                    target_c = self._safe_c_name(stmt.target.name)
+                    value_c = self._gen_expr(stmt.value)
+                    if isinstance(stmt.value, ListExpr) and target_key.startswith("list"):
+                        self.list_type_hint = target_key
+                        value_c = self._gen_expr(stmt.value)
+                        self.list_type_hint = None
+                    if self._is_borrowed_expr(stmt.value):
+                        value_c = self._value_clone_expr(value_c, target_key)
+                    tmp = self._temp_var("assign_owned")
+                    self._emit(f"{self._ctype_of_key(target_key)} {tmp} = {value_c};")
+                    for line in self._drop_owned_value(target_c, target_key):
+                        self._emit(line)
+                    self._emit(f"{target_c} = {tmp};")
+                    return
+
+            if stmt.op == "=" and isinstance(stmt.target, FieldAccess):
+                target_key = self._infer_expr_type(stmt.target)
+                if self._owns_value(target_key):
+                    target_c = self._gen_expr(stmt.target)
+                    value_c = self._gen_expr(stmt.value)
+                    if self._is_borrowed_expr(stmt.value):
+                        value_c = self._value_clone_expr(value_c, target_key)
+                    tmp = self._temp_var("assign_field")
+                    self._emit(f"{self._ctype_of_key(target_key)} {tmp} = {value_c};")
+                    for line in self._drop_owned_value(target_c, target_key):
+                        self._emit(line)
+                    self._emit(f"{target_c} = {tmp};")
+                    return
+
+            if stmt.op == "=" and isinstance(stmt.target, IndexExpr):
+                list_key = self._infer_expr_type(stmt.target.target)
+                elem_key = list_key[5:] if list_key.startswith("list_") else "int"
+                if self._owns_value(elem_key):
+                    arr_c = self._gen_expr(stmt.target.target)
+                    idx_c = self._gen_expr(stmt.target.index)
+                    line_no = stmt.location.line if stmt.location else 0
+                    slot = self._temp_var("array_slot")
+                    self._emit(f"{self._ctype_of_key(elem_key)} *{slot} = ({self._ctype_of_key(elem_key)}*)kol_array_get(&{arr_c}, (size_t)({idx_c}), \"{self.filename}\", {line_no});")
+                    value_c = self._gen_expr(stmt.value)
+                    if self._is_borrowed_expr(stmt.value):
+                        value_c = self._value_clone_expr(value_c, elem_key)
+                    tmp = self._temp_var("assign_element")
+                    self._emit(f"{self._ctype_of_key(elem_key)} {tmp} = {value_c};")
+                    for line in self._drop_owned_value(f"*{slot}", elem_key):
+                        self._emit(line)
+                    self._emit(f"*{slot} = {tmp};")
+                    return
+
             target = self._gen_expr(stmt.target)
             val = self._gen_expr(stmt.value)
-            if isinstance(stmt.target, Ident) and self.var_types.get(stmt.target.name) == "str":
-                target_safe = self._safe_c_name(stmt.target.name)
-                tmp_val = self._temp_var("assign_str")
-                self._emit(f"KolStr {tmp_val} = {val};")
-                if isinstance(stmt.value, Ident):
-                    self._emit(f"kol_arc_retain_str({tmp_val});")
-                self._emit(f"kol_arc_release_str({target_safe});")
-                self._emit(f"{target} {stmt.op} {tmp_val};")
-            else:
-                self._emit(f"{target} {stmt.op} {val};")
+            self._emit(f"{target} {stmt.op} {val};")
         elif isinstance(stmt, DeferStmt):
             if self.defer_stack:
                 self.defer_stack[-1].append(stmt)
