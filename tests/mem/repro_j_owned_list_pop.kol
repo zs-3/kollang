@@ -1,0 +1,13 @@
+type Record
+    label: str
+end
+
+fn main()
+    mut records: [Record] = [
+        Record(label: "first-owned-record-string"),
+        Record(label: "second-owned-record-string")
+    ]
+    let popped = records.pop()
+    print(popped.label)
+    print(records.len())
+end
