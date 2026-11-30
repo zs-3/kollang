@@ -1,0 +1,18 @@
+fn echo(value: str) -> str
+    return value
+end
+
+fn has_text(value: str) -> bool
+    return value.len() > 0
+end
+
+fn main()
+    let message = echo("fresh-call-argument-is-an-owned-string")
+    if has_text("first-branch-string-argument")
+        print(message)
+    elif has_text("second-branch-string-argument")
+        print("wrong branch")
+    else
+        print("empty")
+    end
+end
