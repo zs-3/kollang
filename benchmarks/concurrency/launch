@@ -1,0 +1,3 @@
+#!/bin/sh
+# Emit GNU time metrics to stderr in the exact format consumed by run.py.
+exec /usr/bin/time -f '%M %U %S %e %x' "$@"

@@ -10,30 +10,47 @@ permissions:
 
 jobs:
   baseline:
-    name: Normal suites and ARC benchmark
+    name: Normal suites and ARC benchmarks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Install Nim
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nim
       - name: Compiler versions
         run: |
           python3 --version
           gcc --version
+          go version
+          nim --version
       - name: Main suite
         run: python3 tests/run_tests.py
       - name: Standard-library suite
         run: python3 tests/run_std_tests.py
       - name: Main benchmark
         run: python3 benchmarks/bench.py
-      - name: Upload benchmark report
+      - name: Build concurrency benchmarks
+        run: python3 benchmarks/concurrency/build.py
+      - name: Run concurrency benchmarks
+        env:
+          RUNS: "3"
+        run: python3 benchmarks/concurrency/run.py
+      - name: Upload benchmark reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kol-phase0-main-benchmarks
-          path: benchmarks/results.md
+          name: kol-phase0-benchmark-reports
+          path: |
+            benchmarks/results.md
+            benchmarks/concurrency/results.json
           if-no-files-found: warn
 
   sanitizers:
