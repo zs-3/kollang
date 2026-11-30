@@ -235,7 +235,7 @@ end
 """)
         self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 3)
         self.assertIn("kol_str_upper(_kol_call_arg_", code)
-        self.assertIn("kol_str_replace(_kol_call_arg_", code)
+        self.assertIn("kol_str_replace(_kol_normalized, _kol_call_arg_", code)
 
 
     def test_while_short_circuit_call_prelude_is_inside_loop(self):
