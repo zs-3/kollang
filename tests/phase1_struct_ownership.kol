@@ -15,8 +15,19 @@ type Note
     text: str
 end
 
+enum Event
+    Message(text: str)
+    Snapshot(contact: Contact, labels: [str])
+    Empty
+end
+
+fn echo_event(value: Event) -> Event
+    return value
+end
+
 type Group
     matrix: [[Contact]]
+    event: Event
 end
 
 fn echo_contact(value: Contact) -> Contact
@@ -66,7 +77,27 @@ fn main()
     let bag_copy = bag
     print(bag_copy.values.len())
 
-    let group = Group(matrix: [[contact]])
+    let message_text = "message-payload-owned-by-the-enum"
+    let message = Message(text: message_text)
+    let message_copy = message
+    mut message_again = message
+    message_again = message_again
+    let echoed = echo_event(message_copy)
+    match echoed
+        Message(text) -> print(text)
+        _ -> print("unexpected")
+    end
+
+    let snapshot = Snapshot(contact: contact, labels: tags)
+    let snapshot_copy = snapshot
+    let events = [message, snapshot_copy]
+    print(events.len())
+
+    let group = Group(matrix: [[contact]], event: snapshot_copy)
     let group_copy = group
     print(group_copy.matrix[0][0].address.line)
+    match group_copy.event
+        Snapshot(item, labels) -> print(item.address.line)
+        _ -> print("unexpected")
+    end
 end

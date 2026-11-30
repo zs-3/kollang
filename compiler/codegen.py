@@ -39,6 +39,7 @@ class Codegen:
         self.type_impl_methods: Dict[str, Dict[str, str]] = {}
         self.type_constants: Dict[str, Dict[str, str]] = {}
         self.enum_defs: Dict[str, EnumDecl] = {}
+        self.enum_field_types: Dict[str, Dict[str, List[tuple]]] = {}
         self.generic_func_defs: Dict[str, FunctionDecl] = {}
         self.generic_instances: Set[Tuple[str, str]] = set()
         self.extern_fns: Dict[str, str] = {}
@@ -192,6 +193,35 @@ class Codegen:
         self.temp_var_count += 1
         return f"_kol_{prefix}_{self.temp_var_count}"
 
+    def _collect_enum_decl(self, decl: EnumDecl):
+        self.enum_defs[decl.name] = decl
+        variants_meta = {}
+        has_payload = any(v.fields for v in decl.variants)
+        for variant in decl.variants:
+            fields_meta = []
+            for field in variant.fields:
+                field_key = self._tkey(field.type_annot) if field.type_annot else "int"
+                fields_meta.append((field.name, field_key))
+            if variant.fields:
+                variants_meta[variant.name] = fields_meta
+        self.enum_field_types[decl.name] = variants_meta
+        if not has_payload:
+            values = [f"    {decl.name}_{v.name}" for v in decl.variants]
+            self.type_decls.append(f"typedef enum {{\n" + ",\n".join(values) + f"\n}} {decl.name};")
+            return
+        tags = [f"    {decl.name}_{v.name}" for v in decl.variants]
+        tag_decl = f"typedef enum {{\n" + ",\n".join(tags) + f"\n}} {decl.name}Tag;"
+        union_fields = []
+        for variant in decl.variants:
+            if variant.fields:
+                field_decls = []
+                for field in variant.fields:
+                    field_key = self._tkey(field.type_annot) if field.type_annot else "int"
+                    field_decls.append(f"            {self._ctype_of_key(field_key)} {field.name};")
+                union_fields.append(f"        struct {{\n" + "\n".join(field_decls) + f"\n        }} {variant.name};")
+        union_decl = f"    union {{\n" + "\n".join(union_fields) + f"\n    }} data;"
+        enum_decl = f"typedef struct {{\n    {decl.name}Tag tag;\n{union_decl}\n}} {decl.name};"
+        self.type_decls.append(f"{tag_decl}\n{enum_decl}")
     def _collect_type_decl(self, decl: TypeDecl, prefix: str = ""):
         effective_name = decl.c_name if decl.c_name else (f"{prefix}{decl.name}" if prefix else decl.name)
         if prefix:
@@ -241,8 +271,13 @@ class Codegen:
             self.type_decls.append(f"static const {c_type} {const_var} = {val_c};")
             self.type_constants[effective_name][c.name] = c_type
 
+    def _enum_has_payload(self, key: str) -> bool:
+        return key in self.enum_defs and any(v.fields for v in self.enum_defs[key].variants)
+
     def _ownership_key_needs_glue(self, key: str) -> bool:
-        return key == "str" or self._is_handle_key(key) or key.startswith("list_") or key in self.struct_fields
+        return (key == "str" or self._is_handle_key(key) or key.startswith("list_")
+                or key in self.struct_fields
+                or (self._enum_has_payload(key) and key in self.ownership_glue_keys))
 
     def _collect_ownership_glue_keys(self) -> List[str]:
         """Collect ownership-relevant types reachable through struct fields."""
@@ -260,6 +295,13 @@ class Codegen:
                 keys.add(key)
                 for _field_name, field_key in self.struct_field_types.get(key, []):
                     visit(field_key)
+            elif self._enum_has_payload(key):
+                if key in keys:
+                    return
+                keys.add(key)
+                for variant_fields in self.enum_field_types.get(key, {}).values():
+                    for _field_name, field_key in variant_fields:
+                        visit(field_key)
             elif key == "str" or self._is_handle_key(key):
                 keys.add(key)
 
@@ -268,6 +310,10 @@ class Codegen:
             # Lists of structs can exist as standalone local values, not only
             # as fields of another struct. Pre-generate their element glue too.
             visit(f"list_{struct_name}")
+        for enum_name in sorted(self.enum_defs):
+            if self._enum_has_payload(enum_name):
+                visit(enum_name)
+                visit(f"list_{enum_name}")
         return sorted(keys)
 
     @staticmethod
@@ -352,6 +398,45 @@ class Codegen:
                     f"    _kol_array_drop_{key}((kol_array_t*)value);\n"
                     f"}}"
                 )
+                continue
+            if self._enum_has_payload(key):
+                variants = self.enum_field_types.get(key, {})
+                clone_lines = [
+                    f"static inline void {clone_name}(void *dst, const void *src) {{",
+                    f"    {key} *d = ({key}*)dst;",
+                    f"    const {key} *s = (const {key}*)src;",
+                    "    *d = *s;",
+                    "    switch (s->tag) {",
+                ]
+                for variant_name, fields in variants.items():
+                    clone_lines.append(f"        case {key}_{variant_name}:")
+                    clone_lines.append("            {")
+                    for field_name, field_key in fields:
+                        if field_key in key_set:
+                            clone_lines.append(
+                                f"                {self._ownership_fn('clone', field_key)}(&d->data.{variant_name}.{field_name}, &s->data.{variant_name}.{field_name});"
+                            )
+                    clone_lines.append("                break;")
+                    clone_lines.append("            }")
+                clone_lines.extend(["        default: break;", "    }", "}"])
+                self.helper_funcs.append("\n".join(clone_lines))
+                drop_lines = [
+                    f"static inline void {drop_name}(void *value) {{",
+                    f"    {key} *v = ({key}*)value;",
+                    "    switch (v->tag) {",
+                ]
+                for variant_name, fields in variants.items():
+                    drop_lines.append(f"        case {key}_{variant_name}:")
+                    drop_lines.append("            {")
+                    for field_name, field_key in reversed(fields):
+                        if field_key in key_set:
+                            drop_lines.append(
+                                f"                {self._ownership_fn('drop', field_key)}(&v->data.{variant_name}.{field_name});"
+                            )
+                    drop_lines.append("                break;")
+                    drop_lines.append("            }")
+                drop_lines.extend(["        default: break;", "    }", "    memset(v, 0, sizeof(*v));", "}"])
+                self.helper_funcs.append("\n".join(drop_lines))
                 continue
             if key in self.struct_fields:
                 fields = self.struct_field_types.get(key, [])
@@ -553,31 +638,7 @@ class Codegen:
                     else:
                         self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, EnumDecl):
-                self.enum_defs[decl.name] = decl
-                has_payload = any(v.fields for v in decl.variants)
-                if not has_payload:
-                    variants_c = [f"    {decl.name}_{v.name}" for v in decl.variants]
-                    self.type_decls.append(f"typedef enum {{\n" + ",\n".join(variants_c) + f"\n}} {decl.name};")
-                else:
-                    tag_variants = [f"    {decl.name}_{v.name}" for v in decl.variants]
-                    tag_enum = f"typedef enum {{\n" + ",\n".join(tag_variants) + f"\n}} {decl.name}Tag;"
-
-                    union_fields = []
-                    for v in decl.variants:
-                        if v.fields:
-                            f_decls = []
-                            for f in v.fields:
-                                ft = "int64_t"
-                                if f.type_annot:
-                                    if f.type_annot.name == "float": ft = "double"
-                                    elif f.type_annot.name == "str": ft = "KolStr"
-                                    elif f.type_annot.name == "bool": ft = "bool"
-                                f_decls.append(f"            {ft} {f.name};")
-                            union_fields.append(f"        struct {{\n" + "\n".join(f_decls) + f"\n        }} {v.name};")
-
-                    union_str = f"    union {{\n" + "\n".join(union_fields) + f"\n    }} data;" if union_fields else ""
-                    struct_enum = f"typedef struct {{\n    {decl.name}Tag tag;\n{union_str}\n}} {decl.name};"
-                    self.type_decls.append(f"{tag_enum}\n{struct_enum}")
+                self._collect_enum_decl(decl)
             elif isinstance(decl, TypeDecl):
                 self._collect_type_decl(decl)
             elif isinstance(decl, WhenStmt):
@@ -720,29 +781,7 @@ class Codegen:
                     else:
                         self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, EnumDecl):
-                self.enum_defs[decl.name] = decl
-                has_payload = any(v.fields for v in decl.variants)
-                if not has_payload:
-                    variants_c = [f"    {decl.name}_{v.name}" for v in decl.variants]
-                    self.type_decls.append(f"typedef enum {{\n" + ",\n".join(variants_c) + f"\n}} {decl.name};")
-                else:
-                    tag_variants = [f"    {decl.name}_{v.name}" for v in decl.variants]
-                    tag_enum = f"typedef enum {{\n" + ",\n".join(tag_variants) + f"\n}} {decl.name}Tag;"
-                    union_fields = []
-                    for v in decl.variants:
-                        if v.fields:
-                            f_decls = []
-                            for f in v.fields:
-                                ft = "int64_t"
-                                if f.type_annot:
-                                    if f.type_annot.name == "float": ft = "double"
-                                    elif f.type_annot.name == "str": ft = "KolStr"
-                                    elif f.type_annot.name == "bool": ft = "bool"
-                                f_decls.append(f"            {ft} {f.name};")
-                            union_fields.append(f"        struct {{\n" + "\n".join(f_decls) + f"\n        }} {v.name};")
-                    union_str = f"    union {{\n" + "\n".join(union_fields) + f"\n    }} data;" if union_fields else ""
-                    struct_enum = f"typedef struct {{\n    {decl.name}Tag tag;\n{union_str}\n}} {decl.name};"
-                    self.type_decls.append(f"{tag_enum}\n{struct_enum}")
+                self._collect_enum_decl(decl)
             elif isinstance(decl, TypeDecl):
                 self._collect_type_decl(decl)
 
@@ -843,7 +882,8 @@ class Codegen:
                     self._emit(f"*{slot} = {replacement};")
                     return
             if (isinstance(stmt.target, Ident) and stmt.op == "="
-                    and self.var_types.get(stmt.target.name) in self.struct_fields
+                    and (self.var_types.get(stmt.target.name) in self.struct_fields
+                         or self.var_types.get(stmt.target.name) in self.ownership_glue_keys)
                     and self._is_local_var(stmt.target.name)):
                 # Clone before dropping the previous value, including for self-assignment.
                 key = self.var_types[stmt.target.name]
@@ -962,11 +1002,9 @@ class Codegen:
                                 for idx_f, arg_expr in enumerate(arm.pattern.args):
                                     if isinstance(arg_expr, Ident):
                                         f_info = v_decl.fields[idx_f]
-                                        ft = "int64_t"
-                                        if f_info.type_annot:
-                                            if f_info.type_annot.name == "float": ft = "double"
-                                            elif f_info.type_annot.name == "str": ft = "KolStr"
-                                        self.var_types[arg_expr.name] = f_info.type_annot.name if f_info.type_annot else "int"
+                                        field_key = self._tkey(f_info.type_annot) if f_info.type_annot else "int"
+                                        ft = self._ctype_of_key(field_key)
+                                        self.var_types[arg_expr.name] = field_key
                                         safe_bind = self._safe_c_name(arg_expr.name)
                                         self._emit(f"{ft} {safe_bind} = {val_var}.data.{var_name}.{f_info.name};")
                             if is_return:
@@ -1185,10 +1223,11 @@ class Codegen:
                     if not is_local:
                         # the caller owns parameters / elements: return our own copy
                         val = self._array_clone_expr(val, t_inf)
-                elif t_inf in self.struct_fields and self._is_borrowed(stmt.value):
+                elif ((t_inf in self.struct_fields) or
+                      (t_inf in self.enum_defs and t_inf in self.ownership_glue_keys)) and self._is_borrowed(stmt.value):
                     is_local = isinstance(stmt.value, Ident) and self._is_local_var(stmt.value.name)
                     if not is_local:
-                        ret_tmp = self._temp_var("ret_struct")
+                        ret_tmp = self._temp_var("ret_aggregate")
                         self._emit(f"{t_inf} {ret_tmp} = {{0}};")
                         self._emit_ownership_clone(ret_tmp, val, t_inf)
                         val = ret_tmp
@@ -1310,6 +1349,26 @@ class Codegen:
             if expr:
                 self._emit(f"{expr};")
 
+    def _emit_enum_constructor(self, enum_name: str, variant_name: str, dest: str, args, named_args):
+        """Initialize a tagged union and acquire borrowed payload fields."""
+        self._emit(f"{enum_name} {dest} = {{0}};")
+        self._emit(f"{dest}.tag = {enum_name}_{variant_name};")
+        field_keys = dict(self.enum_field_types.get(enum_name, {}).get(variant_name, []))
+        variant = next(v for v in self.enum_defs[enum_name].variants if v.name == variant_name)
+        if named_args:
+            fields = list(named_args)
+        else:
+            fields = [(variant.fields[i].name, val) for i, val in enumerate(args) if i < len(variant.fields)]
+        for field_name, field_expr in fields:
+            field_key = field_keys.get(field_name, "int")
+            old_hint = self.list_type_hint
+            if field_key.startswith("list_"):
+                self.list_type_hint = field_key
+            value_c = self._gen_expr(field_expr)
+            self.list_type_hint = old_hint
+            self._emit(f"{dest}.data.{variant_name}.{field_name} = {value_c};")
+            if self._is_borrowed(field_expr) and self._ownership_key_needs_glue(field_key):
+                self._emit_ownership_clone(f"{dest}.data.{variant_name}.{field_name}", value_c, field_key)
     def _emit_struct_constructor(self, struct_name: str, dest: str, args, named_args):
         """Initialize a fresh struct and acquire any borrowed owning fields."""
         self._emit(f"{struct_name} {dest} = {{0}};")
@@ -1523,32 +1582,17 @@ class Codegen:
         if decl.value:
             if isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, FieldAccess) and isinstance(decl.value.callee.target, Ident) and f"{decl.value.callee.target.name}_{decl.value.callee.field_name}" in self.struct_fields:
                 struct_name = f"{decl.value.callee.target.name}_{decl.value.callee.field_name}"
-                self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
-                for arg_name, arg_expr in decl.value.named_args:
-                    field_key = dict(self.struct_field_types.get(struct_name, [])).get(arg_name, "int")
-                    if field_key.startswith("list_"): self.list_type_hint = field_key
-                    val_c = self._gen_expr(arg_expr)
-                    self.list_type_hint = None
-                    self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
-                    if self._is_borrowed(arg_expr) and self._ownership_key_needs_glue(field_key):
-                        self._emit_ownership_clone(f"{safe_decl_name}.{arg_name}", val_c, field_key)
+                self._emit_struct_constructor(struct_name, safe_decl_name, decl.value.args, decl.value.named_args)
             elif isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, Ident) and decl.value.callee.name in self.struct_fields:
                 struct_name = decl.value.callee.name
-                self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
-                for arg_name, arg_expr in decl.value.named_args:
-                    field_key = dict(self.struct_field_types.get(struct_name, [])).get(arg_name, "int")
-                    if field_key.startswith("list_"): self.list_type_hint = field_key
-                    val_c = self._gen_expr(arg_expr)
-                    self.list_type_hint = None
-                    self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
-                    if self._is_borrowed(arg_expr) and self._ownership_key_needs_glue(field_key):
-                        self._emit_ownership_clone(f"{safe_decl_name}.{arg_name}", val_c, field_key)
+                self._emit_struct_constructor(struct_name, safe_decl_name, decl.value.args, decl.value.named_args)
             else:
                 if isinstance(decl.value, ListExpr) and type_key.startswith("list"):
                     self.list_type_hint = type_key
                 val_str = self._gen_expr(decl.value)
                 self.list_type_hint = None
-                if type_key in self.struct_fields and self._is_borrowed(decl.value):
+                if ((type_key in self.struct_fields) or
+                    (type_key in self.enum_defs and type_key in self.ownership_glue_keys)) and self._is_borrowed(decl.value):
                     self._emit(f"{type_str} {safe_decl_name} = {{0}};")
                     self._emit_ownership_clone(safe_decl_name, val_str, type_key)
                 else:
@@ -1763,8 +1807,8 @@ class Codegen:
             return [f"{ref} = kol_array_clone_strs(&{ref});"]
         if key.startswith("list") or key == "kol_array_t":
             return [f"{ref} = kol_array_clone(&{ref});"]
-        if key in self.struct_fields:
-            return [f"_kol_clone_{key}(&{ref}, &{ref});"]
+        if key in self.struct_fields or (key in self.enum_defs and key in self.ownership_glue_keys):
+            return [f"{self._ownership_fn('clone', key)}(&{ref}, &{ref});"]
         return []
 
     def _release_lines(self, ref: str, key: str) -> List[str]:
@@ -1784,8 +1828,8 @@ class Codegen:
             return [f"kol_array_free_strs(&{ref});"]
         if key.startswith("list") or key == "kol_array_t":
             return [f"kol_array_free(&{ref});"]
-        if key in self.struct_fields:
-            return [f"_kol_drop_{key}(&{ref});"]
+        if key in self.struct_fields or (key in self.enum_defs and key in self.ownership_glue_keys):
+            return [f"{self._ownership_fn('drop', key)}(&{ref});"]
         return []
 
     def _ensure_task_wrapper(self, name: str):
@@ -2339,7 +2383,7 @@ class Codegen:
                 elem_key = self._infer_expr_type(elem)
                 if elem_type_c == "KolStr" and self._is_borrowed(elem):
                     self._emit(f"kol_arc_retain_str({tmp_elem});")
-                elif elem_key in self.struct_fields and self._is_borrowed(elem):
+                elif self._ownership_key_needs_glue(elem_key) and self._is_borrowed(elem):
                     cloned_elem = self._temp_var("cloned_elem")
                     self._emit(f"{elem_key} {cloned_elem} = {{0}};")
                     self._emit_ownership_clone(cloned_elem, tmp_elem, elem_key)
@@ -2447,17 +2491,7 @@ class Codegen:
                     for v in enum_decl.variants:
                         if v.name == fn_name:
                             init_var = self._temp_var(f"enum_{fn_name}")
-                            self._emit(f"{enum_name} {init_var};")
-                            self._emit(f"{init_var}.tag = {enum_name}_{fn_name};")
-                            if expr.named_args:
-                                for arg_name, arg_expr in expr.named_args:
-                                    val_c = self._gen_expr(arg_expr)
-                                    self._emit(f"{init_var}.data.{fn_name}.{arg_name} = {val_c};")
-                            elif expr.args:
-                                for idx_arg, arg_expr in enumerate(expr.args):
-                                    f_info = v.fields[idx_arg]
-                                    val_c = self._gen_expr(arg_expr)
-                                    self._emit(f"{init_var}.data.{fn_name}.{f_info.name} = {val_c};")
+                            self._emit_enum_constructor(enum_name, fn_name, init_var, expr.args, expr.named_args)
                             return init_var
 
                 if fn_name in self.extern_fns:
@@ -2548,7 +2582,7 @@ class Codegen:
                     self._emit(f"{elem_t} {tmp_v} = {arg_strs[0]};")
                     if obj_t == "list_str" and self._is_borrowed(expr.args[0]):
                         self._emit(f"kol_arc_retain_str({tmp_v});")
-                    elif obj_t.startswith("list_") and obj_t[5:] in self.struct_fields and self._is_borrowed(expr.args[0]):
+                    elif obj_t.startswith("list_") and self._ownership_key_needs_glue(obj_t[5:]) and self._is_borrowed(expr.args[0]):
                         cloned_v = self._temp_var("cloned_push_elem")
                         self._emit(f"{elem_t} {cloned_v} = {{0}};")
                         self._emit_ownership_clone(cloned_v, tmp_v, obj_t[5:])
@@ -2727,6 +2761,9 @@ class Codegen:
                     return fn_name
                 if fn_name in self.enum_defs:
                     return fn_name
+                for enum_name, enum_decl in self.enum_defs.items():
+                    if any(variant.name == fn_name for variant in enum_decl.variants):
+                        return enum_name
             elif isinstance(expr.callee, FieldAccess) and isinstance(expr.callee.target, Ident):
                 mangled = f"{expr.callee.target.name}_{expr.callee.field_name}"
                 if mangled in self.struct_fields or mangled in self.enum_defs:
