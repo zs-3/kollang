@@ -683,7 +683,13 @@ class Codegen:
                 if isinstance(stmt.value.left, Ident) and stmt.value.left.name == stmt.target.name and self.var_types.get(stmt.target.name) == "str":
                     right_val = self._gen_expr(stmt.value.right)
                     target_safe = self._safe_c_name(stmt.target.name)
-                    self._emit(f"kol_str_append(&{target_safe}, {right_val});")
+                    if self._is_borrowed_expr(stmt.value.right):
+                        self._emit(f"kol_str_append(&{target_safe}, {right_val});")
+                    else:
+                        rhs_tmp = self._temp_var("append_rhs")
+                        self._emit(f"KolStr {rhs_tmp} = {right_val};")
+                        self._emit(f"kol_str_append(&{target_safe}, {rhs_tmp});")
+                        self._emit(f"kol_str_drop({rhs_tmp});")
                     return
 
             if stmt.op == "=" and isinstance(stmt.target, Ident) and stmt.target.name in self.var_types:
@@ -2298,7 +2304,13 @@ class Codegen:
                     arg_c = self._gen_expr(arg)
                     t = self._infer_expr_type(arg)
                     if t == "str":
-                        return f"kol_print_str({arg_c})"
+                        if self._is_borrowed_expr(arg):
+                            return f"kol_print_str({arg_c})"
+                        tmp_str = self._temp_var("print_str")
+                        self._emit(f"KolStr {tmp_str} = {arg_c};")
+                        self._emit(f"kol_print_str({tmp_str});")
+                        self._emit(f"kol_str_drop({tmp_str});")
+                        return ""
                     elif t == "float":
                         return f"kol_print_float({arg_c})"
                     elif t == "bool":
