@@ -141,25 +141,8 @@ class Codegen:
 
     def _emit_cleanup_for(self, var_name: str, type_key: str):
         safe_name = self._safe_c_name(var_name)
-        nested = self._nested_list_call_args(type_key)
-        if nested:
-            depth, leaf_kind = nested
-            self._emit(f"kol_array_free_deep(&{safe_name}, {depth}, {leaf_kind});")
-            return
-        if type_key == "str":
-            self._emit(f"kol_arc_release_str({safe_name});")
-        elif self._is_handle_key(type_key):
-            self._emit(f"kol_obj_release({safe_name});")
-        elif type_key.startswith("list_") and self._is_handle_key(type_key[5:]):
-            self._emit(f"kol_array_free_objs(&{safe_name});")
-        elif type_key == "list_str":
-            self._emit(f"kol_array_free_strs(&{safe_name});")
-        elif type_key.startswith("list") or type_key == "kol_array_t":
-            self._emit(f"kol_array_free(&{safe_name});")
-        elif type_key in self.struct_fields:
-            str_fields = [f_name for f_name, f_type in self.struct_fields[type_key] if f_type == "KolStr"]
-            for sf in str_fields:
-                self._emit(f"kol_arc_release_str({safe_name}.{sf});")
+        for line in self._release_lines(safe_name, type_key):
+            self._emit(line)
 
     def _is_borrowed_expr(self, e: ASTNode) -> bool:
         """True when evaluating e yields a value some variable still owns."""
@@ -2570,15 +2553,7 @@ class Codegen:
         return any(n == name for scope in self.scope_stack for (n, _t) in scope)
 
     def _array_clone_expr(self, arr_c: str, type_key: str) -> str:
-        nested = self._nested_list_call_args(type_key)
-        if nested:
-            depth, leaf_kind = nested
-            return f"kol_array_clone_deep(&{arr_c}, {depth}, {leaf_kind})"
-        if type_key.startswith("list_") and self._is_handle_key(type_key[5:]):
-            return f"kol_array_clone_objs(&{arr_c})"
-        if type_key == "list_str":
-            return f"kol_array_clone_strs(&{arr_c})"
-        return f"kol_array_clone(&{arr_c})"
+        return self._value_clone_expr(arr_c, type_key)
 
     def _array_free_stmt(self, name_c: str, type_key: str) -> str:
         return " ".join(self._release_lines(name_c, type_key))
