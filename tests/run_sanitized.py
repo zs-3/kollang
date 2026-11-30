@@ -63,5 +63,5 @@ def main():
         c=Counter(x["status"] for x in results if x["mode"]==mode)
         print(mode+": "+", ".join(f"{k}={v}" for k,v in sorted(c.items())))
     print("Detailed results:",out)
-    return int(any(x["status"]!="clean" for x in results))
+    return int(any(x["status"] not in ("clean","not-applicable-script") for x in results))
 if __name__=="__main__": raise SystemExit(main())
