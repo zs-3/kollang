@@ -225,5 +225,36 @@ end
         self.assertIn("_kol_drop_array_list_Record", code)
 
 
+
+    def test_fresh_string_method_receiver_and_arguments_are_dropped(self):
+        code = self.compile_source("""fn main()
+    let normalized = "a fresh long method receiver".upper()
+    let replaced = normalized.replace("FRESH", "owned temporary argument")
+    print(replaced)
+end
+""")
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 3)
+        self.assertIn("kol_str_upper(_kol_call_arg_", code)
+        self.assertIn("kol_str_replace(_kol_call_arg_", code)
+
+
+    def test_while_short_circuit_call_prelude_is_inside_loop(self):
+        code = self.compile_source("""fn predicate(value: str) -> bool
+    return value.len() > 0
+end
+
+fn main()
+    mut i = 0
+    while i < 2 and predicate("loop condition argument is owned")
+        i = i + 1
+    end
+    print(i)
+end
+""")
+        loop_start = code.index("for (;;)")
+        cond_cleanup = code.index("kol_str_drop(_kol_call_arg_", loop_start)
+        cond_test = code.index("if (!(_kol_short_circuit_", loop_start)
+        self.assertLess(loop_start, cond_cleanup)
+        self.assertLess(cond_cleanup, cond_test)
 if __name__ == "__main__":
     unittest.main()
