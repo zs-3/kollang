@@ -324,5 +324,19 @@ end
         self.assertIn("_kol_fn_parse_integer(_kol_call_arg_", code)
         self.assertIn("kol_str_drop(_kol_call_arg_", code)
 
+
+    def test_discarded_owned_expression_result_is_dropped(self):
+        code = self.compile_source("""fn make_text() -> str
+    return "unused owned result longer than fourteen"
+end
+
+fn main()
+    make_text()
+    print("done")
+end
+""")
+        self.assertIn("KolStr _kol_discarded_", code)
+        self.assertIn("kol_str_drop(_kol_discarded_", code)
+
 if __name__ == "__main__":
     unittest.main()
