@@ -309,5 +309,20 @@ end
         self.assertIn("kol_array_t _kol_method_receiver_", code)
         self.assertIn("_kol_fn_make_values()", code)
         self.assertIn("_kol_drop_array_list_float(&(_kol_method_receiver_", code)
+
+    def test_fallible_calls_drop_fresh_owned_arguments(self):
+        code = self.compile_source("""fn parse_integer(value: str) -> int!
+    return str_to_int(value)
+end
+
+fn main()
+    let parsed = parse_integer("123") or 0
+    print(parsed)
+end
+""")
+        self.assertIn("KolResult _kol_call_result_", code)
+        self.assertIn("_kol_fn_parse_integer(_kol_call_arg_", code)
+        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+
 if __name__ == "__main__":
     unittest.main()
