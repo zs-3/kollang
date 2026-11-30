@@ -2,7 +2,7 @@
 
 ## Current phase
 
-**Phase 0 functional gate: DONE. Phase 1 has not started.**
+**Phase 0 functional gate: DONE. Phase 1: ownership metadata foundation in progress.**
 
 ## Repository state
 
@@ -84,3 +84,16 @@ concurrency comparisons use the harness's RUNS=3 medians.
 - Current minimal repro (d) does not reproduce the reported list-of-struct
   leak. Keep it, but don't claim that leak has been confirmed or fixed.
 - No data ownership changes or allocator work have started.
+
+
+## Phase 1 started
+
+- Added the pure recursive ownership planner in `compiler/ownership.py`.
+- Added unit tests for primitive, string, shared-handle, list, struct, enum,
+  recursive-list-of-struct, opaque, optional, and fallible type shapes.
+- Documented the ownership contract and the implementation boundary in
+  `docs/mem-phase1.md`.
+- CI runs ownership planner unit tests before the existing functional gates.
+- This first slice changes compiler metadata only. Generated C ownership
+  behavior is not yet changed, and no Phase 0 sanitizer finding is claimed
+  fixed.
