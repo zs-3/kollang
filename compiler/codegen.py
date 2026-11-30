@@ -1911,7 +1911,7 @@ class Codegen:
                 tmp_v = self._temp_var("send")
                 self._emit(f"{elem_c} {tmp_v} = {val_c};")
                 if elem_key == "str" and self._is_borrowed_expr(args[0]):
-                    self._emit(f"kol_arc_retain_str({tmp_v});")
+                    self._emit(f"{tmp_v} = kol_str_clone({tmp_v});")
                 self._emit(f"kol_channel_send({obj}, &{tmp_v});")
                 return ""
             if m == "receive":
@@ -1985,7 +1985,7 @@ class Codegen:
                 else:
                     self._emit(f"{ct} {sid}_v{idx} = {self._gen_expr(arm.value)};")
                     if elem_key == "str" and self._is_borrowed_expr(arm.value):
-                        self._emit(f"kol_arc_retain_str({sid}_v{idx});")
+                        self._emit(f"{sid}_v{idx} = kol_str_clone({sid}_v{idx});")
                 comm.append((idx, ct, elem_key))
             elif arm.kind == "timeout":
                 timeout_idx = idx
@@ -2025,10 +2025,10 @@ class Codegen:
         self._emit("}")
         self._emit("kol_select_leave();")
 
-        # A value that was prepared for a send case but not sent still holds a reference.
+        # A value prepared for a send case is owned by the select operation until sent.
         for idx, ct, elem_key in comm:
             if arms[idx].kind == "send" and elem_key == "str":
-                self._emit(f"if ({sid} != {idx}) kol_arc_release_str({sid}_v{idx});")
+                self._emit(f"if ({sid} != {idx}) kol_str_drop({sid}_v{idx});")
 
         # Bodies are an if-chain (not a switch) so 'break'/'continue' still reach the enclosing Kol loop.
         for idx, arm in enumerate(arms):
@@ -2040,15 +2040,15 @@ class Codegen:
                 v = arm.names[0]
                 self.var_types[v] = elem_key
                 self._emit(f"{ct} {self._safe_c_name(v)} = {sid}_v{idx};")
-                if elem_key == "str":
-                    self.scope_stack[-1].append((v, "str"))
+                if self._owns_value(elem_key):
+                    self.scope_stack[-1].append((v, elem_key))
                 if len(arm.names) > 1:
                     self.var_types[arm.names[1]] = "bool"
                     self._emit(f"bool {self._safe_c_name(arm.names[1])} = {sid}_ok{idx};")
             elif arm.kind == "receive":
                 ct, elem_key = next((c, k) for i, c, k in comm if i == idx)
                 if elem_key == "str":
-                    self._emit(f"kol_arc_release_str({sid}_v{idx});")
+                    self._emit(f"kol_str_drop({sid}_v{idx});")
             for s_ in arm.body:
                 self._gen_statement(s_, cf, co, ok)
             self._pop_and_emit_cleanup()
