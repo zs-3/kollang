@@ -20,6 +20,7 @@ these separately from the ordinary suite without weakening existing tests.
 | (m) fresh list receiver | Use a new string list to call `.len()` | Drop the temporary list and its elements after the call |
 | (n) fresh struct receiver | Call a method on a newly constructed struct | Drop the temporary receiver after the method returns |
 | (o) discarded result | Ignore a function's owned string result | Drop an owned expression when no consumer receives it |
+| (p) owned loop iterable | Iterate over a freshly created string list | Drop the array and its string elements after the loop |
 
 Never remove or weaken these fixtures to make a gate pass. Fixed defects must
 continue to pass output checks and sanitizer checks.
