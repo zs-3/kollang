@@ -601,6 +601,34 @@ static inline void kol_array_free(kol_array_t* arr) {
     arr->capacity = 0;
 }
 
+typedef void (*KolArrayCloneElementFn)(void* dst, const void* src);
+typedef void (*KolArrayDropElementFn)(void* value);
+
+/* Generic value-container glue. The compiler supplies element callbacks for
+ * resource-owning types and NULL for trivially copyable values. */
+static inline kol_array_t kol_array_clone_with(
+    const kol_array_t* src, size_t elem_size, KolArrayCloneElementFn clone_elem
+) {
+    kol_array_t dst = kol_array_create(elem_size, src->len);
+    for (size_t i = 0; i < src->len; i++) {
+        void* out = (char*)dst.data + i * elem_size;
+        const void* in = (const char*)src->data + i * src->elem_size;
+        if (clone_elem) clone_elem(out, in);
+        else memcpy(out, in, elem_size);
+        dst.len++;
+    }
+    return dst;
+}
+
+static inline void kol_array_drop_with(kol_array_t* arr, KolArrayDropElementFn drop_elem) {
+    if (arr->data && drop_elem) {
+        for (size_t i = 0; i < arr->len; i++) {
+            drop_elem((char*)arr->data + i * arr->elem_size);
+        }
+    }
+    kol_array_free(arr);
+}
+
 static inline void kol_array_free_strs(kol_array_t* arr) {
     if (arr->data) {
         KolStr* strs = (KolStr*)arr->data;
