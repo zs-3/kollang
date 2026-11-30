@@ -1,0 +1,89 @@
+import unittest
+
+from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl
+from compiler.ownership import OwnershipPlanner
+
+
+def ann(name, *args):
+    return TypeAnnotation(name=name, generic_args=list(args))
+
+
+class OwnershipPlannerTests(unittest.TestCase):
+    def test_scalar_types_are_trivial(self):
+        planner = OwnershipPlanner()
+        for name, c_type in (("int", "int64_t"), ("float", "double"), ("bool", "bool"), ("ptr", "void*")):
+            with self.subTest(name=name):
+                shape = planner.layout(ann(name))
+                self.assertEqual(shape.kind, "trivial")
+                self.assertEqual(shape.c_type, c_type)
+                self.assertFalse(shape.owns_resources)
+
+    def test_string_uses_retain_and_release(self):
+        shape = OwnershipPlanner().layout(ann("str"))
+        self.assertEqual((shape.clone_op, shape.drop_op), ("kol_arc_retain_str", "kol_arc_release_str"))
+        self.assertTrue(shape.owns_resources)
+
+    def test_handles_are_shared_not_deep_cloned(self):
+        shape = OwnershipPlanner().layout(ann("future", ann("str")))
+        self.assertEqual(shape.kind, "shared_handle")
+        self.assertEqual(shape.clone_op, "kol_obj_retain")
+        self.assertEqual(shape.drop_op, "kol_obj_release")
+
+    def test_list_recursively_describes_owned_element(self):
+        shape = OwnershipPlanner().layout(ann("list", ann("str")))
+        self.assertEqual(shape.kind, "list")
+        self.assertEqual(shape.element.kind, "string")
+        self.assertTrue(shape.owns_resources)
+
+    def test_struct_fields_produce_recursive_plan(self):
+        decl = TypeDecl(name="Record", fields=[
+            StructField(name="id", type_annot=ann("int")),
+            StructField(name="label", type_annot=ann("str")),
+            StructField(name="items", type_annot=ann("list", ann("str"))),
+        ])
+        shape = OwnershipPlanner([decl]).layout(ann("Record"))
+        self.assertEqual(shape.kind, "struct")
+        self.assertEqual([f.name for f in shape.fields], ["id", "label", "items"])
+        self.assertEqual([f.layout.kind for f in shape.fields], ["trivial", "string", "list"])
+        self.assertTrue(shape.owns_resources)
+
+    def test_recursive_struct_through_list_uses_reference_edge(self):
+        node = TypeDecl(name="Node", fields=[
+            StructField(name="name", type_annot=ann("str")),
+            StructField(name="children", type_annot=ann("list", ann("Node"))),
+        ])
+        shape = OwnershipPlanner([node]).layout(ann("Node"))
+        child = shape.fields[1].layout.element
+        self.assertEqual(child.kind, "struct")
+        self.assertTrue(child.recursive)
+        self.assertEqual(child.type_name, "Node")
+
+    def test_enum_variant_payloads_are_described(self):
+        enum = EnumDecl(name="Message", variants=[
+            EnumVariant(name="Empty"),
+            EnumVariant(name="Text", fields=[StructField(name="body", type_annot=ann("str"))]),
+        ])
+        shape = OwnershipPlanner(enum_decls=[enum]).layout(ann("Message"))
+        self.assertEqual(shape.kind, "enum")
+        self.assertEqual([v.name for v in shape.fields], ["Empty", "Text"])
+        text_variant = shape.fields[1].layout
+        self.assertEqual(text_variant.fields[0].layout.kind, "string")
+        self.assertTrue(shape.owns_resources)
+
+    def test_unknown_types_are_explicitly_opaque(self):
+        shape = OwnershipPlanner().layout(ann("ForeignThing"))
+        self.assertEqual(shape.kind, "opaque")
+        self.assertEqual(shape.clone_op, "unsupported_clone")
+
+    def test_optional_and_fallible_preserve_inner_ownership(self):
+        planner = OwnershipPlanner()
+        optional = TypeAnnotation(name="str", is_optional=True)
+        fallible = TypeAnnotation(name="list", is_fallible=True, generic_args=[ann("str")])
+        self.assertEqual(planner.layout(optional).kind, "optional")
+        self.assertTrue(planner.layout(optional).owns_resources)
+        self.assertEqual(planner.layout(fallible).kind, "fallible")
+        self.assertTrue(planner.layout(fallible).owns_resources)
+
+
+if __name__ == "__main__":
+    unittest.main()
