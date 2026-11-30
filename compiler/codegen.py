@@ -2153,12 +2153,24 @@ class Codegen:
                 self._emit(f"kol_str_drop({tmp_l});")
                 self._emit(f"kol_str_drop({tmp_r});")
                 return res_v
-            if is_str_cmp and op == "==":
-                return f"kol_str_eq({left}, {right})"
-            if is_str_cmp and op == "!=":
-                return f"kol_str_neq({left}, {right})"
-            if l_type == "str" and r_type == "str" and op in ("<", ">", "<=", ">="):
-                return f"(kol_str_cmp({left}, {right}) {op} 0)"
+            if l_type == "str" and r_type == "str" and op in ("==", "!=", "<", ">", "<=", ">="):
+                left_tmp = self._temp_var("cmp_str_l")
+                right_tmp = self._temp_var("cmp_str_r")
+                result_tmp = self._temp_var("cmp_str_result")
+                self._emit(f"KolStr {left_tmp} = {left};")
+                self._emit(f"KolStr {right_tmp} = {right};")
+                if op == "==":
+                    compare_expr = f"kol_str_eq({left_tmp}, {right_tmp})"
+                elif op == "!=":
+                    compare_expr = f"kol_str_neq({left_tmp}, {right_tmp})"
+                else:
+                    compare_expr = f"(kol_str_cmp({left_tmp}, {right_tmp}) {op} 0)"
+                self._emit(f"bool {result_tmp} = {compare_expr};")
+                if not self._is_borrowed_expr(expr.left):
+                    self._emit(f"kol_str_drop({left_tmp});")
+                if not self._is_borrowed_expr(expr.right):
+                    self._emit(f"kol_str_drop({right_tmp});")
+                return result_tmp
             if op == "and": op = "&&"
             elif op == "or": op = "||"
             elif op == "mod": op = "%"
