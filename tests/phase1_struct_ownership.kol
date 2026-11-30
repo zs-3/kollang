@@ -51,6 +51,16 @@ fn main()
     let notes = [note]
     let notes_copy = notes
     print(notes_copy[0].text)
+    mut notes_mut = notes
+    notes_mut[0] = note
+    print(notes_mut[0].text)
+
+    let addr_line = "nested-constructor-borrowed-string"
+    let address2 = Address(line: "replacement-address-line")
+    mut editable = Contact(address: Address(line: addr_line), tags: tags)
+    editable.address = address2
+    editable.address.line = "changed-nested-line"
+    print(editable.address.line)
 
     let bag = Bag(values: [1, 2, 3])
     let bag_copy = bag

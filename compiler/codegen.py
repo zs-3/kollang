@@ -825,6 +825,23 @@ class Codegen:
                     target_safe = self._safe_c_name(stmt.target.name)
                     self._emit(f"kol_str_append(&{target_safe}, {right_val});")
                     return
+            if (stmt.op == "=" and isinstance(stmt.target, (FieldAccess, IndexExpr))):
+                target_key = self._infer_expr_type(stmt.target)
+                if target_key in self.ownership_glue_keys or target_key in self.struct_fields:
+                    target_c = self._gen_expr(stmt.target)
+                    slot = self._temp_var("assign_owned_slot")
+                    ctype = self._ctype_of_key(target_key)
+                    self._emit(f"{ctype} *{slot} = &({target_c});")
+                    value_c = self._gen_expr(stmt.value)
+                    replacement = self._temp_var("assign_owned_value")
+                    if self._is_borrowed(stmt.value):
+                        self._emit(f"{ctype} {replacement} = {{0}};")
+                        self._emit_ownership_clone(replacement, value_c, target_key)
+                    else:
+                        self._emit(f"{ctype} {replacement} = {value_c};")
+                    self._emit_ownership_drop(f"*{slot}", target_key)
+                    self._emit(f"*{slot} = {replacement};")
+                    return
             if (isinstance(stmt.target, Ident) and stmt.op == "="
                     and self.var_types.get(stmt.target.name) in self.struct_fields
                     and self._is_local_var(stmt.target.name)):
@@ -1292,6 +1309,29 @@ class Codegen:
             expr = self._gen_expr(stmt)
             if expr:
                 self._emit(f"{expr};")
+
+    def _emit_struct_constructor(self, struct_name: str, dest: str, args, named_args):
+        """Initialize a fresh struct and acquire any borrowed owning fields."""
+        self._emit(f"{struct_name} {dest} = {{0}};")
+        field_keys = dict(self.struct_field_types.get(struct_name, []))
+        if named_args:
+            fields = list(named_args)
+        else:
+            fields = [
+                (self.struct_fields[struct_name][i][0], value)
+                for i, value in enumerate(args)
+                if i < len(self.struct_fields[struct_name])
+            ]
+        for field_name, field_expr in fields:
+            field_key = field_keys.get(field_name, "int")
+            previous_hint = self.list_type_hint
+            if field_key.startswith("list_"):
+                self.list_type_hint = field_key
+            value_c = self._gen_expr(field_expr)
+            self.list_type_hint = previous_hint
+            self._emit(f"{dest}.{field_name} = {value_c};")
+            if self._is_borrowed(field_expr) and self._ownership_key_needs_glue(field_key):
+                self._emit_ownership_clone(f"{dest}.{field_name}", value_c, field_key)
 
     def _gen_var_decl(self, decl: VarDecl, global_scope: bool = False):
         if decl.is_const:
@@ -2353,16 +2393,7 @@ class Codegen:
                 mangled = f"{outer_n}_{inner_n}"
                 if mangled in self.struct_fields:
                     init_var = self._temp_var(f"struct_{mangled}")
-                    self._emit(f"{mangled} {init_var};")
-                    if expr.named_args:
-                        for arg_name, arg_expr in expr.named_args:
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{arg_name} = {val_c};")
-                    elif expr.args:
-                        for idx_arg, arg_expr in enumerate(expr.args):
-                            f_info = self.struct_fields[mangled][idx_arg]
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{f_info[0]} = {val_c};")
+                    self._emit_struct_constructor(mangled, init_var, expr.args, expr.named_args)
                     return init_var
 
             if isinstance(expr.callee, Ident):
@@ -2408,16 +2439,7 @@ class Codegen:
 
                 if fn_name in self.struct_fields:
                     init_var = self._temp_var(f"struct_{fn_name}")
-                    self._emit(f"{fn_name} {init_var};")
-                    if expr.named_args:
-                        for arg_name, arg_expr in expr.named_args:
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{arg_name} = {val_c};")
-                    elif expr.args:
-                        for idx_arg, arg_expr in enumerate(expr.args):
-                            f_info = self.struct_fields[fn_name][idx_arg]
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{f_info[0]} = {val_c};")
+                    self._emit_struct_constructor(fn_name, init_var, expr.args, expr.named_args)
                     return init_var
 
                 # Tagged union enum constructor
