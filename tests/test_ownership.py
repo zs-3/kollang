@@ -205,7 +205,7 @@ end
 """)
         self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 2)
         self.assertIn("if (_kol_call_result_", code)
-        self.assertIn("} else {\\n        KolStr _kol_call_arg_", code)
+        self.assertIn("} else {\n        KolStr _kol_call_arg_", code)
 
 
 if __name__ == "__main__":
