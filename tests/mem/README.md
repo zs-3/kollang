@@ -14,6 +14,7 @@ these separately from the ordinary suite without weakening existing tests.
 | (g) enum payload ownership | Copy an enum with an owned string payload | Verify active-variant clone/drop glue |
 | (h) recursive aggregate | Struct containing a list of itself | Verify recursive helper prototypes and value cleanup |
 | (i) call argument lifetime | Fresh owned strings passed to functions and branch conditions | Verify caller-side temporary cleanup and branch-local lowering |
+| (j) owned list pop | Remove a struct containing a heap string | Transfer the removed element to the caller without leak or double drop |
 
 Never remove or weaken these fixtures to make a gate pass. Fixed defects must
 continue to pass output checks and sanitizer checks.
