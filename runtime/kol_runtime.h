@@ -81,6 +81,10 @@ typedef struct KolObj {
 static inline void kol_obj_retain(void* p) {
     if (p) kol_rc_inc(&((KolObj*)p)->refs);
 }
+static inline void* kol_obj_clone(void* p) {
+    kol_obj_retain(p);
+    return p;
+}
 static inline void kol_obj_release(void* p) {
     if (!p) return;
     KolObj* o = (KolObj*)p;
