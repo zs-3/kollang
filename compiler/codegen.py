@@ -140,7 +140,10 @@ class Codegen:
         return depth, leaf_kind
 
     def _emit_cleanup_for(self, var_name: str, type_key: str):
-        safe_name = self._safe_c_name(var_name)
+        # Scope entries normally contain source identifiers. Compiler-owned
+        # temporaries already carry their final C name and must not be prefixed
+        # with another "_kol_".
+        safe_name = var_name if var_name.startswith("_kol_") else self._safe_c_name(var_name)
         for line in self._release_lines(safe_name, type_key):
             self._emit(line)
 
@@ -948,13 +951,15 @@ class Codegen:
                 elem_v = stmt.var_name
                 idx_c = self._temp_var("idx")
 
-                list_type = "list_int"
+                # Prefer the inferred type for every expression shape
+                # (including method calls such as split()), then refine list
+                # literals using their first element when the type is known.
+                list_type = iterable_key if iterable_key.startswith("list_") else "list_int"
                 if isinstance(stmt.iterable, Ident):
-                    list_type = self.var_types.get(stmt.iterable.name, "list_int")
-                elif isinstance(stmt.iterable, ListExpr):
-                    if stmt.iterable.elements:
-                        first_t = self._infer_expr_type(stmt.iterable.elements[0])
-                        list_type = f"list_{first_t}"
+                    list_type = self.var_types.get(stmt.iterable.name, list_type)
+                elif isinstance(stmt.iterable, ListExpr) and stmt.iterable.elements:
+                    first_t = self._infer_expr_type(stmt.iterable.elements[0])
+                    list_type = f"list_{first_t}"
 
                 if list_type == "list_str":
                     elem_c_type = "KolStr"
@@ -2546,7 +2551,10 @@ class Codegen:
 
             if (isinstance(expr.callee, Ident)
                     and fn_name in self.func_ret_types):
-                return self._gen_owned_call(callee_name, expr.args, self.func_ret_types[fn_name])
+                # Fallible calls return the KolResult envelope at the C level;
+                # OrExpr/TryExpr performs the language-level unwrap afterwards.
+                call_return_key = "KolResult" if fn_name in self.fallible_fns else self.func_ret_types[fn_name]
+                return self._gen_owned_call(callee_name, expr.args, call_return_key)
 
             arg_strs = [self._gen_expr(a) for a in expr.args]
             return f"{callee_name}({', '.join(arg_strs)})"
