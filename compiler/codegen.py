@@ -2331,8 +2331,11 @@ class Codegen:
                         (self.struct_fields[mangled][i][0], arg) for i, arg in enumerate(expr.args)
                     ]
                     for arg_name, arg_expr in assignments:
-                        val_c = self._gen_expr(arg_expr)
                         field_key = field_keys.get(arg_name, "int")
+                        if isinstance(arg_expr, ListExpr) and not arg_expr.elements and field_key.startswith("list_"):
+                            self.list_type_hint = field_key
+                        val_c = self._gen_expr(arg_expr)
+                        self.list_type_hint = None
                         if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
                             val_c = self._value_clone_expr(val_c, field_key)
                         self._emit(f"{init_var}.{arg_name} = {val_c};")
@@ -2406,8 +2409,11 @@ class Codegen:
                                 (v.fields[i].name, arg) for i, arg in enumerate(expr.args)
                             ]
                             for arg_name, arg_expr in assignments:
-                                val_c = self._gen_expr(arg_expr)
                                 field_key = field_keys.get(arg_name, "int")
+                                if isinstance(arg_expr, ListExpr) and not arg_expr.elements and field_key.startswith("list_"):
+                                    self.list_type_hint = field_key
+                                val_c = self._gen_expr(arg_expr)
+                                self.list_type_hint = None
                                 if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
                                     val_c = self._value_clone_expr(val_c, field_key)
                                 self._emit(f"{init_var}.data.{fn_name}.{arg_name} = {val_c};")
