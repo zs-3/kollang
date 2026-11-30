@@ -18,23 +18,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.24"
-      - name: Install Nim
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nim
       - name: Compiler versions
         run: |
           python3 --version
           gcc --version
-          go version
-          nim --version
+      - name: Ownership planner unit tests
+        run: python3 -m unittest discover -s tests -p 'test_ownership.py'
       - name: Main suite
         run: python3 tests/run_tests.py
       - name: Standard-library suite
         run: python3 tests/run_std_tests.py
+      - name: Install benchmark toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nim
+      - name: Benchmark compiler versions
+        run: |
+          go version
+          nim --version
       - name: Main benchmark
         run: python3 benchmarks/bench.py
       - name: Build concurrency benchmarks
