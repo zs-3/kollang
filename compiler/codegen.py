@@ -2663,14 +2663,11 @@ class Codegen:
                     elif ct == "bool": return "bool"
                     elif ct == "int64_t": return "int"
                     return ct
-                v_st_name = self.var_types.get(expr.target.name, "")
-                if v_st_name in self.struct_fields:
-                    for fn, ft in self.struct_fields[v_st_name]:
-                        if fn == expr.field_name:
-                            if ft == "KolStr": return "str"
-                            elif ft == "double": return "float"
-                            elif ft == "bool": return "bool"
-                            return "int"
+            target_type = self._infer_expr_type(expr.target)
+            if target_type in self.struct_field_keys:
+                for field_name, field_key in self.struct_field_keys[target_type]:
+                    if field_name == expr.field_name:
+                        return field_key
         if isinstance(expr, Ident):
             return self.var_types.get(expr.name, "int")
         if isinstance(expr, CallExpr):
