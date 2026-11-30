@@ -2500,17 +2500,12 @@ class Codegen:
                         return f"kol_array_contains_int(&{obj}, {arg_strs[0]})"
                 elif m == "push":
                     tmp_v = self._temp_var("push_elem")
-                    elem_t = "int64_t"
-                    if obj_t == "list_str": elem_t = "KolStr"
-                    elif obj_t == "list_float": elem_t = "double"
-                    elif obj_t == "list_bool": elem_t = "bool"
-                    elif obj_t == "list_int": elem_t = "int64_t"
-                    elif obj_t.startswith("list_"): elem_t = self._ctype_of_key(obj_t[5:])
-                    self._emit(f"{elem_t} {tmp_v} = {arg_strs[0]};")
-                    if obj_t == "list_str" and self._is_borrowed(expr.args[0]):
-                        self._emit(f"kol_arc_retain_str({tmp_v});")
-                    elif obj_t.startswith("list_list_") and self._is_borrowed(expr.args[0]):
-                        self._emit(f"{tmp_v} = {self._array_clone_expr(tmp_v, obj_t[5:])};")
+                    elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
+                    elem_t = self._ctype_of_key(elem_key)
+                    value_c = arg_strs[0]
+                    if self._is_borrowed_expr(expr.args[0]) and self._owns_value(elem_key):
+                        value_c = self._value_clone_expr(value_c, elem_key)
+                    self._emit(f"{elem_t} {tmp_v} = {value_c};")
                     return f"kol_array_push(&{obj}, &{tmp_v})"
 
             if obj_t in self.struct_fields or (obj_t in self.type_impl_methods and expr.method_name in self.type_impl_methods[obj_t]):
