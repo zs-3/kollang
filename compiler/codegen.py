@@ -2636,16 +2636,18 @@ class Codegen:
             if obj_t in self.struct_fields or (obj_t in self.type_impl_methods and expr.method_name in self.type_impl_methods[obj_t]):
                 obj_ptr = obj if (isinstance(expr.object, Ident) and expr.object.name == "self") else f"&{obj}"
                 return_key = self.type_impl_methods.get(obj_t, {}).get(expr.method_name, "void")
-                return self._gen_owned_call(
+                result = self._gen_owned_call(
                     f"_kol_method_{obj_t}_{expr.method_name}", expr.args, return_key,
                     prefix_args=[obj_ptr],
                 )
+                return self._finish_owned_receiver(result, obj, obj_t, return_key, expr.object)
 
             obj_ptr = obj if (isinstance(expr.object, Ident) and expr.object.name == "self") else f"&{obj}"
-            return self._gen_owned_call(
+            result = self._gen_owned_call(
                 f"_kol_method_{expr.method_name}", expr.args, "void",
                 prefix_args=[obj_ptr],
             )
+            return self._finish_owned_receiver(result, obj, obj_t, "void", expr.object)
 
         return "0"
 
