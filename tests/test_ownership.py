@@ -280,7 +280,7 @@ fn main()
 end
 """)
         self.assertIn("_kol_method_Box_read", code)
-        self.assertIn("kol_str_clone(self->value)", code)
+        self.assertIn("kol_str_clone((self->value))", code)
         self.assertIn("_kol_drop_Box(&(_kol_struct_Box", code)
 
 if __name__ == "__main__":
