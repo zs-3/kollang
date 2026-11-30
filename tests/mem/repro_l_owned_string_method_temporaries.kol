@@ -1,0 +1,5 @@
+fn main()
+    let normalized = "a fresh long method receiver".upper()
+    let replaced = normalized.replace("FRESH", "OWNED TEMPORARY ARGUMENT")
+    print(replaced)
+end
