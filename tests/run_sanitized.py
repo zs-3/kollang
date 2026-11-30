@@ -25,6 +25,9 @@ def normal(path,timeout):
     return {"status":status,"stdout":actual,"detail":p.stderr[-4000:]}
 
 def sanitized(path,mode,timeout):
+    first=path.read_text(encoding="utf-8").splitlines()[:1]
+    if first and first[0].startswith("#!"):
+        return {"status":"not-applicable-script","detail":"Python shebang test; not a Kol source file"}
     env=os.environ.copy()
     env["KOL_SANITIZE"]="thread" if mode=="thread" else "1"
     env.setdefault("ASAN_OPTIONS","detect_leaks=1:halt_on_error=0:exitcode=86")
