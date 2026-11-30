@@ -2569,7 +2569,6 @@ class Codegen:
 
             if obj_t.startswith("list") or obj_t == "kol_array_t":
                 m = expr.method_name
-                arg_strs = [self._gen_expr(a) for a in expr.args]
                 if m == "len":
                     return f"((int64_t){obj}.len)"
                 elif m == "reverse":
@@ -2595,12 +2594,13 @@ class Codegen:
                             prefix_args=[f"&{obj}"],
                         )
                     else:
-                        return f"kol_array_contains_int(&{obj}, {arg_strs[0]})"
+                        value_c = self._gen_expr(expr.args[0])
+                        return f"kol_array_contains_int(&{obj}, {value_c})"
                 elif m == "push":
                     tmp_v = self._temp_var("push_elem")
                     elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
                     elem_t = self._ctype_of_key(elem_key)
-                    value_c = arg_strs[0]
+                    value_c = self._gen_expr(expr.args[0])
                     if self._is_borrowed_expr(expr.args[0]) and self._owns_value(elem_key):
                         value_c = self._value_clone_expr(value_c, elem_key)
                     self._emit(f"{elem_t} {tmp_v} = {value_c};")
