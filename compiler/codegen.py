@@ -2266,48 +2266,26 @@ class Codegen:
 
         if isinstance(expr, ListExpr):
             arr_var = self._temp_var("arr")
-            elem_type_c = "int64_t"
-            elem_size = "sizeof(int64_t)"
             hint = self.list_type_hint
             self.list_type_hint = None
-            if not expr.elements and hint:
-                if hint == "list_str": elem_type_c, elem_size = "KolStr", "sizeof(KolStr)"
-                elif hint == "list_float": elem_type_c, elem_size = "double", "sizeof(double)"
-                elif hint == "list_bool": elem_type_c, elem_size = "bool", "sizeof(bool)"
-                elif hint.startswith("list_list_"):
-                    elem_type_c, elem_size = "kol_array_t", "sizeof(kol_array_t)"
-                elif hint.startswith("list_") and (hint[5:] in self.struct_fields or hint[5:] in self.enum_defs):
-                    elem_type_c, elem_size = hint[5:], f"sizeof({hint[5:]})"
-            if expr.elements:
-                first_t = self._infer_expr_type(expr.elements[0])
-                if first_t == "str":
-                    elem_type_c = "KolStr"
-                    elem_size = "sizeof(KolStr)"
-                elif first_t == "float":
-                    elem_type_c = "double"
-                    elem_size = "sizeof(double)"
-                elif first_t == "bool":
-                    elem_type_c = "bool"
-                    elem_size = "sizeof(bool)"
-                elif first_t.startswith("list_"):
-                    elem_type_c = "kol_array_t"
-                    elem_size = "sizeof(kol_array_t)"
-                elif first_t in self.struct_fields or first_t in self.enum_defs:
-                    elem_type_c = first_t
-                    elem_size = f"sizeof({first_t})"
+            elem_type_key = "int"
+            if not expr.elements and hint and hint.startswith("list_"):
+                elem_type_key = hint[5:]
+            elif expr.elements:
+                elem_type_key = self._infer_expr_type(expr.elements[0])
 
+            elem_type_c = self._ctype_of_key(elem_type_key)
+            elem_size = f"sizeof({elem_type_c})"
             self._emit(f"kol_array_t {arr_var} = kol_array_create({elem_size}, {len(expr.elements)});")
             for elem in expr.elements:
-                if elem_type_c == "kol_array_t" and hint and hint.startswith("list_list_"):
-                    self.list_type_hint = hint[5:]
+                if elem_type_key.startswith("list_"):
+                    self.list_type_hint = elem_type_key
                 elem_c = self._gen_expr(elem)
                 self.list_type_hint = None
                 tmp_elem = self._temp_var("elem")
+                if self._is_borrowed_expr(elem) and self._owns_value(elem_type_key):
+                    elem_c = self._value_clone_expr(elem_c, elem_type_key)
                 self._emit(f"{elem_type_c} {tmp_elem} = {elem_c};")
-                if elem_type_c == "KolStr" and self._is_borrowed(elem):
-                    self._emit(f"kol_arc_retain_str({tmp_elem});")
-                elif elem_type_c == "kol_array_t" and self._is_borrowed(elem):
-                    self._emit(f"{tmp_elem} = {self._array_clone_expr(tmp_elem, self._infer_expr_type(elem))};")
                 self._emit(f"kol_array_push(&{arr_var}, &{tmp_elem});")
             return arr_var
 
