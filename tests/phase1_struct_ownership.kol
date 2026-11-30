@@ -61,6 +61,9 @@ fn main()
     let contacts = [contact]
     let contacts_copy = contacts
     print(contacts_copy.len())
+    mut pushed_contacts = [contact]
+    pushed_contacts.push(contact)
+    print(pushed_contacts.len())
 
     let note = Note(text: "standalone-struct-list-item")
     let notes = [note]
@@ -100,6 +103,9 @@ fn main()
 
     let events = [message, snapshot_copy]
     print(events.len())
+    mut pushed_events = [message]
+    pushed_events.push(snapshot_copy)
+    print(pushed_events.len())
 
     let group = Group(matrix: [[contact]], event: snapshot_copy)
     let group_copy = group
