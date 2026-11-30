@@ -55,7 +55,6 @@ class Codegen:
         self.current_type_name: Optional[str] = None
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
-        self._suppress_owned_call_lowering = 0
         self.loop_scope_depths: List[int] = []
 
     def _push_scope(self):
@@ -992,16 +991,14 @@ class Codegen:
             self._gen_select(stmt, current_fn_fallible, current_fn_optional, opt_ret_kind)
 
         elif isinstance(stmt, WhileStmt):
-            # A while condition is re-evaluated each iteration. Keep calls
-            # expression-only here rather than hoisting their prelude outside
-            # the loop body.
-            self._suppress_owned_call_lowering += 1
-            cond = self._gen_expr(stmt.condition)
-            self._suppress_owned_call_lowering -= 1
-            self._emit(f"while ({cond}) {{")
+            # The condition (including any compiler-generated owned-call
+            # argument temporaries) must execute once per iteration.
+            self._emit("for (;;) {")
             self.indent_level += 1
             self.loop_scope_depths.append(len(self.scope_stack))
             self._push_scope()
+            cond = self._gen_expr(stmt.condition)
+            self._emit(f"if (!({cond})) break;")
             for s in stmt.body:
                 self._gen_statement(s, current_fn_fallible)
             self._pop_and_emit_cleanup()
@@ -2089,9 +2086,7 @@ class Codegen:
         for arg in args:
             value = self._gen_expr(arg)
             key = self._infer_expr_type(arg)
-            if (self._suppress_owned_call_lowering == 0
-                    and self._owns_value(key)
-                    and not self._is_borrowed_expr(arg)):
+            if self._owns_value(key) and not self._is_borrowed_expr(arg):
                 temp = self._temp_var("call_arg")
                 self._emit(f"{self._ctype_of_key(key)} {temp} = {value};")
                 arg_values.append(temp)
@@ -2100,7 +2095,7 @@ class Codegen:
                 arg_values.append(value)
 
         call_expr = f"{callee_name}({', '.join(arg_values)})"
-        if not owned_args or self._suppress_owned_call_lowering:
+        if not owned_args:
             return call_expr
 
         if return_key == "void":
@@ -2190,15 +2185,19 @@ class Codegen:
         if isinstance(expr, BinOp):
             op = expr.op
             if op in ("and", "or"):
-                # Preserve short-circuit evaluation; call argument cleanup
-                # preambles must not eagerly evaluate the RHS.
-                self._suppress_owned_call_lowering += 1
                 left = self._gen_expr(expr.left)
+                result = self._temp_var("short_circuit")
+                self._emit(f"bool {result} = !!({left});")
+                branch_cond = result if op == "and" else f"!{result}"
+                self._emit(f"if ({branch_cond}) {{")
+                self.indent_level += 1
                 right = self._gen_expr(expr.right)
-                self._suppress_owned_call_lowering -= 1
-            else:
-                left = self._gen_expr(expr.left)
-                right = self._gen_expr(expr.right)
+                self._emit(f"{result} = !!({right});")
+                self.indent_level -= 1
+                self._emit("}")
+                return result
+            left = self._gen_expr(expr.left)
+            right = self._gen_expr(expr.right)
             l_type = self._infer_expr_type(expr.left)
             r_type = self._infer_expr_type(expr.right)
             is_str_cmp = (l_type == "str" or r_type == "str")
@@ -2502,8 +2501,7 @@ class Codegen:
             if (isinstance(expr.callee, Ident)
                     and fn_name not in self.extern_fns
                     and fn_name in self.func_ret_types
-                    and fn_name not in self.fallible_fns
-                    and self._suppress_owned_call_lowering == 0):
+                    and fn_name not in self.fallible_fns):
                 return self._gen_owned_call(callee_name, expr.args, self.func_ret_types[fn_name])
 
             arg_strs = [self._gen_expr(a) for a in expr.args]
