@@ -2355,16 +2355,17 @@ class Codegen:
                 mangled = f"{outer_n}_{inner_n}"
                 if mangled in self.struct_fields:
                     init_var = self._temp_var(f"struct_{mangled}")
-                    self._emit(f"{mangled} {init_var};")
-                    if expr.named_args:
-                        for arg_name, arg_expr in expr.named_args:
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{arg_name} = {val_c};")
-                    elif expr.args:
-                        for idx_arg, arg_expr in enumerate(expr.args):
-                            f_info = self.struct_fields[mangled][idx_arg]
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{f_info[0]} = {val_c};")
+                    self._emit(f"{mangled} {init_var} = {{0}};")
+                    field_keys = dict(self.struct_field_keys.get(mangled, []))
+                    assignments = expr.named_args if expr.named_args else [
+                        (self.struct_fields[mangled][i][0], arg) for i, arg in enumerate(expr.args)
+                    ]
+                    for arg_name, arg_expr in assignments:
+                        val_c = self._gen_expr(arg_expr)
+                        field_key = field_keys.get(arg_name, "int")
+                        if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                            val_c = self._value_clone_expr(val_c, field_key)
+                        self._emit(f"{init_var}.{arg_name} = {val_c};")
                     return init_var
 
             if isinstance(expr.callee, Ident):
@@ -2410,16 +2411,17 @@ class Codegen:
 
                 if fn_name in self.struct_fields:
                     init_var = self._temp_var(f"struct_{fn_name}")
-                    self._emit(f"{fn_name} {init_var};")
-                    if expr.named_args:
-                        for arg_name, arg_expr in expr.named_args:
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{arg_name} = {val_c};")
-                    elif expr.args:
-                        for idx_arg, arg_expr in enumerate(expr.args):
-                            f_info = self.struct_fields[fn_name][idx_arg]
-                            val_c = self._gen_expr(arg_expr)
-                            self._emit(f"{init_var}.{f_info[0]} = {val_c};")
+                    self._emit(f"{fn_name} {init_var} = {{0}};")
+                    field_keys = dict(self.struct_field_keys.get(fn_name, []))
+                    assignments = expr.named_args if expr.named_args else [
+                        (self.struct_fields[fn_name][i][0], arg) for i, arg in enumerate(expr.args)
+                    ]
+                    for arg_name, arg_expr in assignments:
+                        val_c = self._gen_expr(arg_expr)
+                        field_key = field_keys.get(arg_name, "int")
+                        if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                            val_c = self._value_clone_expr(val_c, field_key)
+                        self._emit(f"{init_var}.{arg_name} = {val_c};")
                     return init_var
 
                 # Tagged union enum constructor
@@ -2427,17 +2429,18 @@ class Codegen:
                     for v in enum_decl.variants:
                         if v.name == fn_name:
                             init_var = self._temp_var(f"enum_{fn_name}")
-                            self._emit(f"{enum_name} {init_var};")
+                            self._emit(f"{enum_name} {init_var} = {{0}};")
                             self._emit(f"{init_var}.tag = {enum_name}_{fn_name};")
-                            if expr.named_args:
-                                for arg_name, arg_expr in expr.named_args:
-                                    val_c = self._gen_expr(arg_expr)
-                                    self._emit(f"{init_var}.data.{fn_name}.{arg_name} = {val_c};")
-                            elif expr.args:
-                                for idx_arg, arg_expr in enumerate(expr.args):
-                                    f_info = v.fields[idx_arg]
-                                    val_c = self._gen_expr(arg_expr)
-                                    self._emit(f"{init_var}.data.{fn_name}.{f_info.name} = {val_c};")
+                            field_keys = dict(self.enum_field_keys.get(enum_name, {}).get(fn_name, []))
+                            assignments = expr.named_args if expr.named_args else [
+                                (v.fields[i].name, arg) for i, arg in enumerate(expr.args)
+                            ]
+                            for arg_name, arg_expr in assignments:
+                                val_c = self._gen_expr(arg_expr)
+                                field_key = field_keys.get(arg_name, "int")
+                                if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                                    val_c = self._value_clone_expr(val_c, field_key)
+                                self._emit(f"{init_var}.data.{fn_name}.{arg_name} = {val_c};")
                             return init_var
 
                 if fn_name in self.extern_fns:
