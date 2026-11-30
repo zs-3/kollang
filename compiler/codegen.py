@@ -1333,29 +1333,32 @@ class Codegen:
         if decl.value:
             if isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, FieldAccess) and isinstance(decl.value.callee.target, Ident) and f"{decl.value.callee.target.name}_{decl.value.callee.field_name}" in self.struct_fields:
                 struct_name = f"{decl.value.callee.target.name}_{decl.value.callee.field_name}"
-                self._emit(f"{struct_name} {safe_decl_name};")
+                self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
+                field_keys = dict(self.struct_field_keys.get(struct_name, []))
                 for arg_name, arg_expr in decl.value.named_args:
                     val_c = self._gen_expr(arg_expr)
+                    field_key = field_keys.get(arg_name, "int")
+                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                        val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
             elif isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, Ident) and decl.value.callee.name in self.struct_fields:
                 struct_name = decl.value.callee.name
-                self._emit(f"{struct_name} {safe_decl_name};")
+                self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
+                field_keys = dict(self.struct_field_keys.get(struct_name, []))
                 for arg_name, arg_expr in decl.value.named_args:
                     val_c = self._gen_expr(arg_expr)
+                    field_key = field_keys.get(arg_name, "int")
+                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                        val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
             else:
                 if isinstance(decl.value, ListExpr) and type_key.startswith("list"):
                     self.list_type_hint = type_key
                 val_str = self._gen_expr(decl.value)
                 self.list_type_hint = None
-                if type_key.startswith("list") and self._is_borrowed(decl.value):
-                    # value semantics: `let b = a` gets its own copy of the array
-                    val_str = self._array_clone_expr(val_str, type_key)
+                if self._is_borrowed_expr(decl.value) and self._owns_value(type_key):
+                    val_str = self._value_clone_expr(val_str, type_key)
                 self._emit(f"{type_str} {safe_decl_name} = {val_str};")
-                if type_key == "str" and isinstance(decl.value, Ident):
-                    self._emit(f"kol_arc_retain_str({safe_decl_name});")
-                elif self._is_handle_key(type_key) and self._is_borrowed_expr(decl.value):
-                    self._emit(f"kol_obj_retain({safe_decl_name});")
         elif type_str == "kol_array_t":
             self._emit(f"{type_str} {safe_decl_name} = {{0}};")
         else:
