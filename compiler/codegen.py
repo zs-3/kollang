@@ -2524,8 +2524,7 @@ class Codegen:
                 callee_name = self._gen_expr(expr.callee)
 
             if (isinstance(expr.callee, Ident)
-                    and fn_name in self.func_ret_types
-                    and fn_name not in self.fallible_fns):
+                    and fn_name in self.func_ret_types):
                 return self._gen_owned_call(callee_name, expr.args, self.func_ret_types[fn_name])
 
             arg_strs = [self._gen_expr(a) for a in expr.args]
