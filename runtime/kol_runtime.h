@@ -726,6 +726,16 @@ static inline void kol_array_pop(kol_array_t* a) {
     }
 }
 
+/* Remove an arbitrary element and transfer its bytes to the caller. The
+ * caller becomes the new owner and is responsible for the element's drop
+ * glue; the array must not drop the removed slot. */
+static inline bool kol_array_pop_value(kol_array_t* a, void* out) {
+    if (!a || !out || a->len == 0) return false;
+    a->len--;
+    memcpy(out, (char*)a->data + a->len * a->elem_size, a->elem_size);
+    return true;
+}
+
 /* pop that hands the removed element back (strings: ownership moves to caller) */
 static inline int64_t kol_array_pop_int(kol_array_t* a) {
     if (a->len == 0) return 0;
