@@ -1543,49 +1543,218 @@ class Codegen:
     # ------------------------------------------------------------------
     # Tasks, futures, select
     # ------------------------------------------------------------------
-    def _acquire_lines(self, ref: str, key: str, borrowed: bool) -> List[str]:
-        """Make a copy of a value that is safe to hand to another task.
+    @staticmethod
+    def _ownership_suffix(type_key: str) -> str:
+        return "".join(ch if ch.isalnum() else "_" for ch in type_key)
 
-        Values that some variable still owns (borrowed) are retained or copied.
-        Fresh temporaries are *moved* into the task, which releases them when done."""
+    def _add_ownership_proto(self, declaration: str):
+        if declaration not in self.ownership_proto_set:
+            self.ownership_proto_set.add(declaration)
+            self.proto_decls.append(declaration)
+
+    def _owns_value(self, type_key: str, seen: Optional[Set[str]] = None) -> bool:
+        if type_key == "str" or self._is_handle_key(type_key) or type_key == "list" or type_key.startswith("list_"):
+            return True
+        seen = set() if seen is None else seen
+        if type_key in seen:
+            return False
+        next_seen = set(seen)
+        next_seen.add(type_key)
+        if type_key in self.struct_field_keys:
+            return any(self._owns_value(field_key, next_seen)
+                       for _field_name, field_key in self.struct_field_keys[type_key])
+        if type_key in self.enum_field_keys:
+            return any(self._owns_value(field_key, next_seen)
+                       for variant_fields in self.enum_field_keys[type_key].values()
+                       for _field_name, field_key in variant_fields)
+        return False
+
+    def _value_clone_expr(self, value_expr: str, type_key: str) -> str:
+        if type_key == "str":
+            return f"kol_str_clone({value_expr})"
+        if self._is_handle_key(type_key):
+            c_type = self._ctype_of_key(type_key)
+            return f"(({c_type})kol_obj_clone((void*)({value_expr})))"
+        if type_key == "list" or type_key.startswith("list_"):
+            self._ensure_array_glue(type_key)
+            return f"_kol_clone_array_{self._ownership_suffix(type_key)}({value_expr})"
+        if type_key in self.struct_field_keys:
+            self._ensure_type_glue(type_key)
+            if self._owns_value(type_key):
+                return f"_kol_clone_{self._ownership_suffix(type_key)}({value_expr})"
+        if type_key in self.enum_field_keys:
+            self._ensure_type_glue(type_key)
+            if self._owns_value(type_key):
+                return f"_kol_clone_{self._ownership_suffix(type_key)}({value_expr})"
+        return value_expr
+
+    def _drop_owned_value(self, value_expr: str, type_key: str) -> List[str]:
+        if type_key == "str":
+            return [f"kol_str_drop({value_expr});"]
+        if self._is_handle_key(type_key):
+            return [f"kol_obj_release({value_expr});"]
+        if type_key == "list" or type_key.startswith("list_"):
+            self._ensure_array_glue(type_key)
+            return [f"_kol_drop_array_{self._ownership_suffix(type_key)}(&({value_expr}));"]
+        if type_key in self.struct_field_keys and self._owns_value(type_key):
+            self._ensure_type_glue(type_key)
+            return [f"_kol_drop_{self._ownership_suffix(type_key)}(&({value_expr}));"]
+        if type_key in self.enum_field_keys and self._owns_value(type_key):
+            self._ensure_type_glue(type_key)
+            return [f"_kol_drop_{self._ownership_suffix(type_key)}(&({value_expr}));"]
+        return []
+
+    def _ensure_type_glue(self, type_key: str):
+        if type_key in self.ownership_type_helpers:
+            return
+        is_struct = type_key in self.struct_field_keys
+        is_enum = type_key in self.enum_field_keys
+        if not (is_struct or is_enum) or not self._owns_value(type_key):
+            return
+
+        suffix = self._ownership_suffix(type_key)
+        clone_name = f"_kol_clone_{suffix}"
+        drop_name = f"_kol_drop_{suffix}"
+        self.ownership_type_helpers.add(type_key)
+        self._add_ownership_proto(f"static {type_key} {clone_name}({type_key} value);")
+        self._add_ownership_proto(f"static void {drop_name}({type_key} *value);")
+
+        if is_struct:
+            fields = self.struct_field_keys[type_key]
+            clone_lines = [f"static {type_key} {clone_name}({type_key} value) {{",
+                           f"    {type_key} copy = value;"]
+            for field_name, field_key in fields:
+                if self._owns_value(field_key):
+                    child_expr = self._value_clone_expr(f"value.{field_name}", field_key)
+                    clone_lines.append(f"    copy.{field_name} = {child_expr};")
+            clone_lines += ["    return copy;", "}"]
+            drop_lines = [f"static void {drop_name}({type_key} *value) {{", "    if (!value) return;"]
+            for field_name, field_key in reversed(fields):
+                for line in self._drop_owned_value(f"value->{field_name}", field_key):
+                    drop_lines.append("    " + line)
+            drop_lines.append("}")
+            self.ownership_helper_funcs.append("\n".join(clone_lines + [""] + drop_lines))
+            return
+
+        enum_decl = self.enum_defs[type_key]
+        clone_lines = [f"static {type_key} {clone_name}({type_key} value) {{",
+                       f"    {type_key} copy = value;", "    switch (value.tag) {"]
+        drop_lines = [f"static void {drop_name}({type_key} *value) {{",
+                      "    if (!value) return;", "    switch (value->tag) {"]
+        for variant in enum_decl.variants:
+            fields = self.enum_field_keys[type_key].get(variant.name, [])
+            owned = [(n, k) for n, k in fields if self._owns_value(k)]
+            if not owned:
+                continue
+            clone_lines.append(f"    case {type_key}_{variant.name}:")
+            for field_name, field_key in owned:
+                value = self._value_clone_expr(f"value.data.{variant.name}.{field_name}", field_key)
+                clone_lines.append(f"        copy.data.{variant.name}.{field_name} = {value};")
+            clone_lines += ["        break;"]
+            drop_lines.append(f"    case {type_key}_{variant.name}:")
+            for field_name, field_key in reversed(owned):
+                for line in self._drop_owned_value(f"value->data.{variant.name}.{field_name}", field_key):
+                    drop_lines.append("        " + line)
+            drop_lines.append("        break;")
+        clone_lines += ["    default: break;", "    }", "    return copy;", "}"]
+        drop_lines += ["    default: break;", "    }", "}"]
+        self.ownership_helper_funcs.append("\n".join(clone_lines + [""] + drop_lines))
+
+    def _ensure_element_callbacks(self, type_key: str):
+        if not self._owns_value(type_key):
+            return (None, None)
+        suffix = self._ownership_suffix(type_key)
+        clone_cb = f"_kol_clone_elem_{suffix}"
+        drop_cb = f"_kol_drop_elem_{suffix}"
+        if type_key == "str":
+            pass
+        elif self._is_handle_key(type_key):
+            pass
+        elif type_key == "list" or type_key.startswith("list_"):
+            self._ensure_array_glue(type_key)
+        elif type_key in self.struct_field_keys or type_key in self.enum_field_keys:
+            self._ensure_type_glue(type_key)
+        else:
+            return (None, None)
+
+        if type_key in self.ownership_callback_helpers:
+            return (clone_cb, drop_cb)
+        self.ownership_callback_helpers.add(type_key)
+        self._add_ownership_proto(f"static void {clone_cb}(void *dst, const void *src);")
+        self._add_ownership_proto(f"static void {drop_cb}(void *value);")
+        c_type = self._ctype_of_key(type_key)
+
+        if type_key == "str":
+            clone_body = "*(KolStr*)dst = kol_str_clone(*(const KolStr*)src);"
+            drop_body = "kol_str_drop(*(KolStr*)value);"
+        elif self._is_handle_key(type_key):
+            clone_body = f"{c_type} item = *({c_type} const*)src; kol_obj_retain(item); *({c_type}*)dst = item;"
+            drop_body = f"kol_obj_release(*({c_type}*)value);"
+        elif type_key == "list" or type_key.startswith("list_"):
+            array_suffix = self._ownership_suffix(type_key)
+            clone_body = f"*(kol_array_t*)dst = _kol_clone_array_{array_suffix}(*(const kol_array_t*)src);"
+            drop_body = f"_kol_drop_array_{array_suffix}((kol_array_t*)value);"
+        else:
+            type_suffix = self._ownership_suffix(type_key)
+            clone_body = f"*({c_type}*)dst = _kol_clone_{type_suffix}(*(const {c_type}*)src);"
+            drop_body = f"_kol_drop_{type_suffix}(({c_type}*)value);"
+
+        self.ownership_helper_funcs.append(
+            f"static void {clone_cb}(void *dst, const void *src) {{ {clone_body} }}\n"
+            f"static void {drop_cb}(void *value) {{ {drop_body} }}"
+        )
+        return (clone_cb, drop_cb)
+
+    def _ensure_array_glue(self, type_key: str):
+        if type_key in self.ownership_array_helpers:
+            return
+        if type_key == "list":
+            elem_key = "int"
+        elif type_key.startswith("list_"):
+            elem_key = type_key[5:]
+        else:
+            return
+        self.ownership_array_helpers.add(type_key)
+        suffix = self._ownership_suffix(type_key)
+        clone_name = f"_kol_clone_array_{suffix}"
+        drop_name = f"_kol_drop_array_{suffix}"
+        clone_cb, drop_cb = self._ensure_element_callbacks(elem_key)
+        self._add_ownership_proto(f"static kol_array_t {clone_name}(kol_array_t value);")
+        self._add_ownership_proto(f"static void {drop_name}(kol_array_t *value);")
+        c_type = self._ctype_of_key(elem_key)
+        clone_fn = clone_cb if clone_cb else "NULL"
+        drop_fn = drop_cb if drop_cb else "NULL"
+        clone_body = (
+            f"static kol_array_t {clone_name}(kol_array_t value) {{\n"
+            f"    return kol_array_clone_with(&value, sizeof({c_type}), {clone_fn});\n"
+            "}"
+        )
+        if drop_cb:
+            drop_body = (
+                f"static void {drop_name}(kol_array_t *value) {{\n"
+                f"    kol_array_drop_with(value, {drop_fn});\n"
+                "}"
+            )
+        else:
+            drop_body = (
+                f"static void {drop_name}(kol_array_t *value) {{\n"
+                "    kol_array_free(value);\n"
+                "}"
+            )
+        self.ownership_helper_funcs.append(clone_body + "\n" + drop_body)
+
+    def _acquire_lines(self, ref: str, key: str, borrowed: bool) -> List[str]:
+        """Clone borrowed values before transferring them to another owner."""
         if not borrowed:
             return []
-        if key == "str":
-            return [f"kol_arc_retain_str({ref});"]
+        if key == "str" or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys:
+            return [f"{ref} = {self._value_clone_expr(ref, key)};"]
         if self._is_handle_key(key):
             return [f"kol_obj_retain({ref});"]
-        nested = self._nested_list_call_args(key)
-        if nested:
-            depth, leaf_kind = nested
-            return [f"{ref} = kol_array_clone_deep(&{ref}, {depth}, {leaf_kind});"]
-        if key.startswith("list_") and self._is_handle_key(key[5:]):
-            return [f"{ref} = kol_array_clone(&{ref});", f"kol_array_retain_objs(&{ref});"]
-        if key == "list_str":
-            return [f"{ref} = kol_array_clone_strs(&{ref});"]
-        if key.startswith("list") or key == "kol_array_t":
-            return [f"{ref} = kol_array_clone(&{ref});"]
-        if key in self.struct_fields:
-            return [f"kol_arc_retain_str({ref}.{f});" for f, t in self.struct_fields[key] if t == "KolStr"]
         return []
 
     def _release_lines(self, ref: str, key: str) -> List[str]:
-        if key == "str":
-            return [f"kol_arc_release_str({ref});"]
-        if self._is_handle_key(key):
-            return [f"kol_obj_release({ref});"]
-        nested = self._nested_list_call_args(key)
-        if nested:
-            depth, leaf_kind = nested
-            return [f"kol_array_free_deep(&{ref}, {depth}, {leaf_kind});"]
-        if key.startswith("list_") and self._is_handle_key(key[5:]):
-            return [f"kol_array_free_objs(&{ref});"]
-        if key == "list_str":
-            return [f"kol_array_free_strs(&{ref});"]
-        if key.startswith("list") or key == "kol_array_t":
-            return [f"kol_array_free(&{ref});"]
-        if key in self.struct_fields:
-            return [f"kol_arc_release_str({ref}.{f});" for f, t in self.struct_fields[key] if t == "KolStr"]
-        return []
+        return self._drop_owned_value(ref, key)
 
     def _ensure_task_wrapper(self, name: str):
         """Emit the argument struct, run function and result destructor used to spawn `name`."""
