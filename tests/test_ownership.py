@@ -338,5 +338,16 @@ end
         self.assertIn("KolStr _kol_discarded_", code)
         self.assertIn("kol_str_drop(_kol_discarded_", code)
 
+
+    def test_fresh_list_iterable_is_dropped_after_for_loop(self):
+        code = self.compile_source("""fn main()
+    for part in "alpha,beta,gamma".split(",")
+        print(part)
+    end
+end
+""")
+        self.assertIn("kol_array_t _kol_for_iterable_", code)
+        self.assertIn("_kol_drop_array_list_str(&(_kol_for_iterable_", code)
+
 if __name__ == "__main__":
     unittest.main()
