@@ -2,6 +2,9 @@ import unittest
 
 from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl
 from compiler.ownership import OwnershipPlanner
+from compiler.lexer import Lexer
+from compiler.parser import Parser
+from compiler.codegen import Codegen
 
 
 def ann(name, *args):
@@ -83,6 +86,61 @@ class OwnershipPlannerTests(unittest.TestCase):
         self.assertTrue(planner.layout(optional).owns_resources)
         self.assertEqual(planner.layout(fallible).kind, "fallible")
         self.assertTrue(planner.layout(fallible).owns_resources)
+
+
+
+class OwnershipCodegenTests(unittest.TestCase):
+    def compile_source(self, source):
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        return Codegen("ownership_test.kol").generate(ast)
+
+    def test_struct_clone_drop_and_owned_list_callbacks_are_emitted(self):
+        code = self.compile_source("""type P
+    name: str
+end
+
+fn main()
+    let p = P(name: "a heap string longer than fourteen")
+    let q = p
+    mut values: [P] = []
+    values.push(q)
+    print(values.len())
+end
+""")
+        self.assertIn("static P _kol_clone_P(P value);", code)
+        self.assertIn("static void _kol_drop_P(P *value);", code)
+        self.assertIn("static kol_array_t _kol_clone_array_list_P(kol_array_t value);", code)
+        self.assertIn("static void _kol_drop_array_list_P(kol_array_t *value);", code)
+        self.assertIn("kol_str_clone(value.name)", code)
+        self.assertIn("kol_str_drop(value->name)", code)
+        self.assertIn("_kol_clone_elem_P", code)
+        self.assertIn("_kol_drop_elem_P", code)
+
+    def test_struct_list_field_generates_recursive_field_drop(self):
+        code = self.compile_source("""type Bag
+    values: [int]
+end
+
+fn main()
+    let bag = Bag(values: [1, 2, 3])
+    print(bag.values.len())
+end
+""")
+        self.assertIn("static Bag _kol_clone_Bag(Bag value);", code)
+        self.assertIn("static void _kol_drop_Bag(Bag *value);", code)
+        self.assertIn("_kol_drop_array_list_int", code)
+        self.assertIn("kol_array_drop_with(value, NULL)", code)
+
+    def test_string_owned_value_codegen_contains_no_string_arc(self):
+        code = self.compile_source("""fn main()
+    let first = "a heap string longer than fourteen"
+    let second = first
+    print(second)
+end
+""")
+        self.assertIn("kol_str_clone(_kol_first)", code)
+        self.assertIn("kol_str_drop(_kol_second)", code)
+        self.assertNotIn("kol_arc_", code)
 
 
 if __name__ == "__main__":
