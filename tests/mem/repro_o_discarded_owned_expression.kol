@@ -1,0 +1,8 @@
+fn make_text() -> str
+    return "unused owned result longer than fourteen"
+end
+
+fn main()
+    make_text()
+    print("done")
+end
