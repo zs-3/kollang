@@ -2116,6 +2116,27 @@ class Codegen:
                 self._emit(line)
         return result_temp
 
+    def _finish_owned_receiver(
+        self, result_expr: str, receiver_expr: str, receiver_key: str,
+        return_key: str, receiver_node: ASTNode,
+    ) -> str:
+        """Drop a freshly-created receiver after a borrowed method call."""
+        if self._is_borrowed_expr(receiver_node) or not self._owns_value(receiver_key):
+            return result_expr
+
+        if return_key == "void":
+            if result_expr:
+                self._emit(f"{result_expr};")
+            for line in self._drop_owned_value(receiver_expr, receiver_key):
+                self._emit(line)
+            return ""
+
+        result_temp = self._temp_var("method_result")
+        self._emit(f"{self._ctype_of_key(return_key)} {result_temp} = {result_expr};")
+        for line in self._drop_owned_value(receiver_expr, receiver_key):
+            self._emit(line)
+        return result_temp
+
     def _gen_expr(self, expr: ASTNode) -> str:
         if isinstance(expr, IntLit):
             return str(expr.value)
@@ -2570,32 +2591,37 @@ class Codegen:
             if obj_t.startswith("list") or obj_t == "kol_array_t":
                 m = expr.method_name
                 if m == "len":
-                    return f"((int64_t){obj}.len)"
+                    result = f"((int64_t){obj}.len)"
+                    return self._finish_owned_receiver(result, obj, obj_t, "int", expr.object)
                 elif m == "reverse":
-                    return f"kol_array_reverse(&{obj})"
+                    result = f"kol_array_reverse(&{obj})"
+                    return self._finish_owned_receiver(result, obj, obj_t, "void", expr.object)
                 elif m == "pop":
                     elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
-                    if elem_key == "str": return f"kol_array_pop_str(&{obj})"
-                    if elem_key == "float": return f"kol_array_pop_float(&{obj})"
-                    if elem_key == "bool": return f"kol_array_pop_bool(&{obj})"
-                    if elem_key == "int": return f"kol_array_pop_int(&{obj})"
+                    pop_calls = {
+                        "str": "kol_array_pop_str",
+                        "float": "kol_array_pop_float",
+                        "bool": "kol_array_pop_bool",
+                        "int": "kol_array_pop_int",
+                    }
+                    if elem_key in pop_calls:
+                        result = f"{pop_calls[elem_key]}(&{obj})"
+                        return self._finish_owned_receiver(result, obj, obj_t, elem_key, expr.object)
                     elem_c = self._ctype_of_key(elem_key)
                     popped = self._temp_var("popped")
                     self._emit(f"{elem_c} {popped} = {{0}};")
                     self._emit(f"kol_array_pop_value(&{obj}, &{popped});")
-                    if not self._is_borrowed_expr(expr.object):
-                        for line in self._drop_owned_value(obj, obj_t):
-                            self._emit(line)
-                    return popped
+                    return self._finish_owned_receiver(popped, obj, obj_t, elem_key, expr.object)
                 elif m == "contains":
                     if obj_t == "list_str":
-                        return self._gen_owned_call(
+                        result = self._gen_owned_call(
                             "kol_array_contains_str", expr.args, "bool",
                             prefix_args=[f"&{obj}"],
                         )
                     else:
                         value_c = self._gen_expr(expr.args[0])
-                        return f"kol_array_contains_int(&{obj}, {value_c})"
+                        result = f"kol_array_contains_int(&{obj}, {value_c})"
+                    return self._finish_owned_receiver(result, obj, obj_t, "bool", expr.object)
                 elif m == "push":
                     tmp_v = self._temp_var("push_elem")
                     elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
@@ -2604,7 +2630,8 @@ class Codegen:
                     if self._is_borrowed_expr(expr.args[0]) and self._owns_value(elem_key):
                         value_c = self._value_clone_expr(value_c, elem_key)
                     self._emit(f"{elem_t} {tmp_v} = {value_c};")
-                    return f"kol_array_push(&{obj}, &{tmp_v})"
+                    result = f"kol_array_push(&{obj}, &{tmp_v})"
+                    return self._finish_owned_receiver(result, obj, obj_t, "void", expr.object)
 
             if obj_t in self.struct_fields or (obj_t in self.type_impl_methods and expr.method_name in self.type_impl_methods[obj_t]):
                 obj_ptr = obj if (isinstance(expr.object, Ident) and expr.object.name == "self") else f"&{obj}"
