@@ -2,22 +2,20 @@
 
 ## Current phase
 
-**Phase 0 functional gate: DONE. Overall migration status: PARTIAL pending
-the required trunk-branch decision. Phase 1 has not started.**
+**Phase 0 functional gate: DONE. Phase 1 has not started.**
 
 ## Repository state
 
 - Repository: zs-3/kollang.
 - Starting commit: e8c9013fb74d841a35928acc49d6dacf78548567.
-- GitHub has no branch named main. The configured default branch is
-  jules-14546415081099000002-dbb40726.
-- Work is isolated on mem-phase0; the configured default branch is untouched.
-- Phase 0 changes are committed on mem-phase0. Latest commit:
-  f14448c7f6cd9e09c1330cda1a79124aaa06aaa0.
-- The supplied strategy requires Phases 0–2 to commit directly to main.
-  That exact requirement is not met because main does not exist. Ask the
-  repository owner whether to create main from the current default branch
-  or use the existing default branch as trunk before starting Phase 1.
+- A new main branch was created from the completed Phase 0 commit history.
+  Continue the memory overhaul directly on main.
+- The configured default branch is still
+  jules-14546415081099000002-dbb40726. Branch creation does not change
+  GitHub's default-branch setting; switch it to main in Settings -> Branches
+  when ready.
+- mem-phase0 is preserved as a backup/reference branch at the Phase 0 head.
+- The Phase 0 workflow runs on pushes to both main and mem-phase0.
 
 ## Done
 
@@ -78,9 +76,9 @@ concurrency comparisons use the harness's RUNS=3 medians.
 ## Known issues / gate status
 
 - Phase 0 functional gate is complete and baseline reports are committed.
-- Git strategy remains pending: there is no main branch, so Phase 0 work
-  sits on mem-phase0 rather than directly on main. Do not start Phase 1
-  until the owner resolves the trunk branch.
+- The branch strategy is now established: main is the work branch and
+  mem-phase0 remains as the recovery/reference branch. The repository
+  default-branch setting should be switched to main in GitHub Settings.
 - Existing ARC defects remain visible by design; Phase 3's target will be
   zero leaks, double frees and use-after-free after the ownership rewrite.
 - Current minimal repro (d) does not reproduce the reported list-of-struct
