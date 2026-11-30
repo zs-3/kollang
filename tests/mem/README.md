@@ -15,6 +15,8 @@ these separately from the ordinary suite without weakening existing tests.
 | (h) recursive aggregate | Struct containing a list of itself | Verify recursive helper prototypes and value cleanup |
 | (i) call argument lifetime | Fresh owned strings passed to functions and branch conditions | Verify caller-side temporary cleanup and branch-local lowering |
 | (j) owned list pop | Remove a struct containing a heap string | Transfer the removed element to the caller without leak or double drop |
+| (k) loop condition ownership | Fresh owned arguments in a short-circuit while condition | Run condition preludes on each iteration and preserve short-circuiting |
+| (l) string method temporaries | Fresh string receivers and arguments to methods | Drop temporary receivers/arguments after method execution |
 
 Never remove or weaken these fixtures to make a gate pass. Fixed defects must
 continue to pass output checks and sanitizer checks.
