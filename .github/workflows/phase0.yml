@@ -1,0 +1,57 @@
+name: Kol Phase 0 gates
+
+on:
+  push:
+    branches: [mem-phase0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Normal suites and ARC benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compiler versions
+        run: |
+          python3 --version
+          gcc --version
+      - name: Main suite
+        run: python3 tests/run_tests.py
+      - name: Standard-library suite
+        run: python3 tests/run_std_tests.py
+      - name: Main benchmark
+        run: python3 benchmarks/bench.py
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kol-phase0-main-benchmarks
+          path: benchmarks/results.md
+          if-no-files-found: warn
+
+  sanitizers:
+    name: ASan and TSan baseline sweeps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run sanitizer sweeps
+        continue-on-error: true
+        run: python3 tests/run_sanitized.py --mode both --timeout 60
+      - name: Upload per-test sanitizer report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kol-phase0-sanitizer-report
+          path: tests/sanitized-results.json
+          if-no-files-found: error

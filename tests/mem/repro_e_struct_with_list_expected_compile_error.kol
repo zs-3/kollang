@@ -1,0 +1,8 @@
+type Bag
+    values: [int]
+end
+
+fn main()
+    let bag = Bag(values: [1, 2, 3])
+    print(bag.values.len())
+end

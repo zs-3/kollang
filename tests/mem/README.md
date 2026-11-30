@@ -1,0 +1,16 @@
+# Memory regression reproductions
+
+Each regression has a Kol source and expected-output file. The expected output
+describes the result required after its underlying bug is fixed. Phase 0 runs
+these separately from the ordinary suite without weakening existing tests.
+
+| Case | Regression | Baseline note |
+|---|---|---|
+| (b) struct copy | Copy a struct holding a long heap string | Reported ASan use-after-free |
+| (c) string replacement | Repeated concatenation into a heap string | Reported leak of 200 allocations |
+| (d) struct in list | Push a struct with a heap string into a list | Reported leak; fixture requires confirmation |
+| (e) nested heap field | A struct stores a list field | Reported generated-C compile failure |
+| (f) list semantics | Assignment and call-copy behavior | Control case; preserve output |
+
+Never remove or weaken these fixtures to make a gate pass. Fixed defects must
+continue to pass output checks and sanitizer checks.

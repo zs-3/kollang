@@ -1,0 +1,10 @@
+type P
+    name: str
+end
+
+fn main()
+    mut values: [P] = []
+    let p = P(name: "list-held-heap-string-long")
+    values.push(p)
+    print(values.len())
+end

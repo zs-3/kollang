@@ -1,0 +1,15 @@
+fn update(xs: [int]) -> [int]
+    mut copy = xs
+    copy[0] = 9
+    return copy
+end
+
+fn main()
+    let original = [1, 2, 3]
+    mut assigned = original
+    assigned[0] = 7
+    let returned = update(original)
+    print(original[0])
+    print(assigned[0])
+    print(returned[0])
+end

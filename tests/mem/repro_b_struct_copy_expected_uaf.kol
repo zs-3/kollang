@@ -1,0 +1,9 @@
+type P
+    name: str
+end
+
+fn main()
+    let p = P(name: "a-name-longer-than-fourteen-bytes")
+    let q = p
+    print(q.name)
+end

@@ -1,0 +1,9 @@
+fn main()
+    mut s = ""
+    mut i = 0
+    while i < 100
+        s = s + "0123456789abcdefghijklmnop"
+        i = i + 1
+    end
+    print(s.len())
+end

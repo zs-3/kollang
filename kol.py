@@ -229,7 +229,12 @@ def cmd_run(args: List[str]):
     cc = get_c_compiler()
     runtime_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "runtime"))
 
-    comp_cmd = [cc, "-I", runtime_dir, c_file, "-o", bin_file, "-lm", "-lpthread"]
+    sanitize = os.environ.get("KOL_SANITIZE", "").strip().lower()
+    sanitize_flags = (["-fsanitize=address", "-fno-omit-frame-pointer", "-g"]
+                      if sanitize in ("1", "address", "asan") else
+                      ["-fsanitize=thread", "-fno-omit-frame-pointer", "-g"]
+                      if sanitize in ("thread", "tsan") else [])
+    comp_cmd = [cc, *sanitize_flags, "-I", runtime_dir, c_file, "-o", bin_file, "-lm", "-lpthread"]
     res = subprocess.run(comp_cmd, capture_output=True, text=True)
     if res.returncode != 0:
         print("C Compilation Error:")
@@ -294,10 +299,15 @@ def cmd_build(args: List[str]):
         f.write(c_code)
 
     runtime_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "runtime"))
+    sanitize = os.environ.get("KOL_SANITIZE", "").strip().lower()
+    sanitize_flags = (["-fsanitize=address", "-fno-omit-frame-pointer", "-g"]
+                      if sanitize in ("1", "address", "asan") else
+                      ["-fsanitize=thread", "-fno-omit-frame-pointer", "-g"]
+                      if sanitize in ("thread", "tsan") else [])
     if release:
-        comp_cmd = [cc] + extra_flags + ["-O3", "-I", runtime_dir, "-o", out_bin, c_file, "-lm", "-lpthread"]
+        comp_cmd = [cc] + extra_flags + sanitize_flags + ["-O3", "-I", runtime_dir, "-o", out_bin, c_file, "-lm", "-lpthread"]
     else:
-        comp_cmd = [cc] + extra_flags + ["-O2", "-I", runtime_dir, "-o", out_bin, c_file, "-lm", "-lpthread"]
+        comp_cmd = [cc] + extra_flags + sanitize_flags + ["-O2", "-I", runtime_dir, "-o", out_bin, c_file, "-lm", "-lpthread"]
 
     res = subprocess.run(comp_cmd, capture_output=True, text=True)
     if res.returncode != 0:
