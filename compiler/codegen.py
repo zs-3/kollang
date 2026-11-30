@@ -493,10 +493,12 @@ class Codegen:
                 self.indent_level -= 1
                 self.indent_level += 1
                 self.defer_stack.append([])
+                self._push_scope()
                 for stmt in node.statements:
                     if not isinstance(stmt, (TypeDecl, EnumDecl, InterfaceDecl, UseStmt, FunctionDecl, TestBlock)):
                         self._gen_statement(stmt)
                 self._emit_defers()
+                self._pop_and_emit_cleanup()
                 self.defer_stack.pop()
                 self._emit("return 0;")
                 self.indent_level -= 1
