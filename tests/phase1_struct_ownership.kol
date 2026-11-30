@@ -11,6 +11,10 @@ type Bag
     values: [int]
 end
 
+type Note
+    text: str
+end
+
 type Group
     matrix: [[Contact]]
 end
@@ -42,6 +46,11 @@ fn main()
     let contacts = [contact]
     let contacts_copy = contacts
     print(contacts_copy.len())
+
+    let note = Note(text: "standalone-struct-list-item")
+    let notes = [note]
+    let notes_copy = notes
+    print(notes_copy[0].text)
 
     let bag = Bag(values: [1, 2, 3])
     let bag_copy = bag

@@ -265,6 +265,9 @@ class Codegen:
 
         for struct_name in sorted(self.struct_fields):
             visit(struct_name)
+            # Lists of structs can exist as standalone local values, not only
+            # as fields of another struct. Pre-generate their element glue too.
+            visit(f"list_{struct_name}")
         return sorted(keys)
 
     @staticmethod
