@@ -32,6 +32,13 @@ class Codegen:
         self.cur_fn_fallible: bool = False
         self.list_type_hint: Optional[str] = None
         self.struct_fields: Dict[str, List[tuple]] = {}
+        self.struct_field_keys: Dict[str, List[Tuple[str, str]]] = {}
+        self.enum_field_keys: Dict[str, Dict[str, List[Tuple[str, str]]]] = {}
+        self.ownership_type_helpers: Set[str] = set()
+        self.ownership_array_helpers: Set[str] = set()
+        self.ownership_callback_helpers: Set[str] = set()
+        self.ownership_proto_set: Set[str] = set()
+        self.ownership_helper_funcs: List[str] = []
         self.nested_type_registry: Dict[str, str] = {}
         self.type_impl_methods: Dict[str, Dict[str, str]] = {}
         self.type_constants: Dict[str, Dict[str, str]] = {}
@@ -215,18 +222,17 @@ class Codegen:
             self._collect_type_decl(n_type, prefix=f"{effective_name}_")
 
         fields = []
+        field_keys = []
         field_decls = []
         for f in decl.fields:
             fn = f.name
-            ft = "int64_t"
-            if f.type_annot:
-                if f.type_annot.name == "str": ft = "KolStr"
-                elif f.type_annot.name == "float": ft = "double"
-                elif f.type_annot.name == "bool": ft = "bool"
-                elif f.type_annot.name in self.struct_fields or f.type_annot.name in self.enum_defs or f.type_annot.name in self.nested_type_registry.values(): ft = f.type_annot.name
+            fkey = self._tkey(f.type_annot) if f.type_annot else "int"
+            ft = self._ctype_of_key(fkey)
             fields.append((fn, ft))
+            field_keys.append((fn, fkey))
             field_decls.append(f"    {ft} {fn};")
         self.struct_fields[effective_name] = fields
+        self.struct_field_keys[effective_name] = field_keys
         self.type_decls.append(f"typedef struct {{\n" + "\n".join(field_decls) + f"\n}} {effective_name};")
 
         if effective_name not in self.type_impl_methods:
@@ -420,6 +426,11 @@ class Codegen:
                         self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, EnumDecl):
                 self.enum_defs[decl.name] = decl
+                self.enum_field_keys[decl.name] = {
+                    v.name: [(field.name, self._tkey(field.type_annot) if field.type_annot else "int")
+                             for field in v.fields]
+                    for v in decl.variants
+                }
                 has_payload = any(v.fields for v in decl.variants)
                 if not has_payload:
                     variants_c = [f"    {decl.name}_{v.name}" for v in decl.variants]
@@ -433,11 +444,8 @@ class Codegen:
                         if v.fields:
                             f_decls = []
                             for f in v.fields:
-                                ft = "int64_t"
-                                if f.type_annot:
-                                    if f.type_annot.name == "float": ft = "double"
-                                    elif f.type_annot.name == "str": ft = "KolStr"
-                                    elif f.type_annot.name == "bool": ft = "bool"
+                                fkey = self._tkey(f.type_annot) if f.type_annot else "int"
+                                ft = self._ctype_of_key(fkey)
                                 f_decls.append(f"            {ft} {f.name};")
                             union_fields.append(f"        struct {{\n" + "\n".join(f_decls) + f"\n        }} {v.name};")
 
@@ -586,6 +594,11 @@ class Codegen:
                         self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, EnumDecl):
                 self.enum_defs[decl.name] = decl
+                self.enum_field_keys[decl.name] = {
+                    v.name: [(field.name, self._tkey(field.type_annot) if field.type_annot else "int")
+                             for field in v.fields]
+                    for v in decl.variants
+                }
                 has_payload = any(v.fields for v in decl.variants)
                 if not has_payload:
                     variants_c = [f"    {decl.name}_{v.name}" for v in decl.variants]
@@ -598,11 +611,8 @@ class Codegen:
                         if v.fields:
                             f_decls = []
                             for f in v.fields:
-                                ft = "int64_t"
-                                if f.type_annot:
-                                    if f.type_annot.name == "float": ft = "double"
-                                    elif f.type_annot.name == "str": ft = "KolStr"
-                                    elif f.type_annot.name == "bool": ft = "bool"
+                                fkey = self._tkey(f.type_annot) if f.type_annot else "int"
+                                ft = self._ctype_of_key(fkey)
                                 f_decls.append(f"            {ft} {f.name};")
                             union_fields.append(f"        struct {{\n" + "\n".join(f_decls) + f"\n        }} {v.name};")
                     union_str = f"    union {{\n" + "\n".join(union_fields) + f"\n    }} data;" if union_fields else ""
@@ -666,7 +676,8 @@ class Codegen:
         const_section = "\n".join(self.global_consts) + "\n\n" if self.global_consts else ""
         type_section = "\n".join(self.type_decls) + "\n\n" if self.type_decls else ""
         proto_section = "\n".join(self.proto_decls) + "\n\n" if self.proto_decls else ""
-        helper_section = "\n".join(self.helper_funcs) + "\n\n" if self.helper_funcs else ""
+        helpers = self.helper_funcs + self.ownership_helper_funcs
+        helper_section = "\n".join(helpers) + "\n\n" if helpers else ""
 
         full_code = header_inc + const_section + type_section + proto_section + helper_section + "\n".join(body_code)
         return full_code
