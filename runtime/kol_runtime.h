@@ -94,7 +94,6 @@ static inline void kol_obj_release(void* p) {
 #define KOL_SSO_MAX 14
 
 typedef struct {
-    uint32_t ref_count;
     size_t len;
     size_t capacity;
     char* data;
@@ -131,7 +130,6 @@ static inline KolStr kol_str_create(const char* cstr) {
             fprintf(stderr, "Out of memory in kol_str_create\n");
             exit(1);
         }
-        h->ref_count = 1;
         h->len = len;
         h->capacity = cap;
         memcpy(buf, cstr, len);
@@ -250,18 +248,17 @@ static inline KolStr kol_str_slice(KolStr s, int64_t from, int64_t to) {
     return res;
 }
 
-static inline void kol_arc_retain_str(KolStr s) {
-    if (s.is_heap && s.heap.ptr) {
-        kol_rc_inc(&s.heap.ptr->ref_count);
-    }
+/* Strings are owned values. Copying one is an explicit deep clone; dropping
+ * one releases its allocation. No per-string reference count is used. */
+static inline KolStr kol_str_clone(KolStr s) {
+    if (!s.is_heap || !s.heap.ptr) return s;
+    return kol_str_create(s.heap.ptr->data);
 }
 
-static inline void kol_arc_release_str(KolStr s) {
+static inline void kol_str_drop(KolStr s) {
     if (s.is_heap && s.heap.ptr) {
-        if (kol_rc_dec(&s.heap.ptr->ref_count) == 0) {
-            if (s.heap.ptr->data) free(s.heap.ptr->data);
-            free(s.heap.ptr);
-        }
+        free(s.heap.ptr->data);
+        free(s.heap.ptr);
     }
 }
 
@@ -291,13 +288,6 @@ static inline KolStr kol_str_concat(KolStr a, KolStr b) {
     size_t lb = kol_str_len(b);
     size_t total = la + lb;
 
-    if (a.is_heap && a.heap.ptr && kol_rc_get(&a.heap.ptr->ref_count) == 1 && total <= a.heap.ptr->capacity) {
-        memcpy(a.heap.ptr->data + la, kol_str_cstr(&b), lb);
-        a.heap.ptr->data[total] = '\0';
-        a.heap.ptr->len = total;
-        return a;
-    }
-
     size_t new_cap = total * 2 + 16;
     char* buf = (char*)malloc(new_cap + 1);
     memcpy(buf, kol_str_cstr(&a), la);
@@ -310,50 +300,55 @@ static inline KolStr kol_str_concat(KolStr a, KolStr b) {
     result.heap.ptr->data = buf;
     result.heap.ptr->len = total;
     result.heap.ptr->capacity = new_cap;
-    result.heap.ptr->ref_count = 1;
     return result;
 }
 
 static inline void kol_str_append(KolStr* s, KolStr other) {
-    /* Copy-on-write: never mutate a heap buffer that another variable or task shares. */
-    if (s->is_heap && s->heap.ptr && kol_rc_get(&s->heap.ptr->ref_count) > 1) {
-        KolStr own = kol_str_create(kol_str_cstr(s));
-        kol_arc_release_str(*s);
-        *s = own;
-    }
+    /* Clone the RHS first: `value += value` must remain valid if the LHS
+     * allocation grows and moves during realloc. */
+    KolStr rhs = kol_str_clone(other);
     size_t la = kol_str_len(*s);
-    size_t lb = kol_str_len(other);
+    size_t lb = kol_str_len(rhs);
     size_t total = la + lb;
 
+    if (!s->is_heap && total <= KOL_SSO_MAX) {
+        memcpy(s->sso.data + la, kol_str_cstr(&rhs), lb);
+        s->sso.data[total] = '\0';
+        s->sso.len = (uint8_t)total;
+        kol_str_drop(rhs);
+        return;
+    }
+
     if (!s->is_heap) {
-        if (total <= KOL_SSO_MAX) {
-            memcpy(s->sso.data + la, kol_str_cstr(&other), lb);
-            s->sso.data[total] = '\0';
-            s->sso.len = (uint8_t)total;
-            return;
-        }
         size_t cap = total * 2 + 16;
         char* buf = (char*)malloc(cap + 1);
         memcpy(buf, s->sso.data, la);
-        memcpy(buf + la, kol_str_cstr(&other), lb);
+        memcpy(buf + la, kol_str_cstr(&rhs), lb);
         buf[total] = '\0';
-        s->is_heap = true;
         s->heap.ptr = (KolStrHeap*)malloc(sizeof(KolStrHeap));
         s->heap.ptr->data = buf;
         s->heap.ptr->len = total;
         s->heap.ptr->capacity = cap;
-        s->heap.ptr->ref_count = 1;
+        s->is_heap = true;
+        kol_str_drop(rhs);
         return;
     }
 
     if (total > s->heap.ptr->capacity) {
         size_t new_cap = total * 2 + 16;
-        s->heap.ptr->data = (char*)realloc(s->heap.ptr->data, new_cap + 1);
+        char* new_data = (char*)realloc(s->heap.ptr->data, new_cap + 1);
+        if (!new_data) {
+            kol_str_drop(rhs);
+            fprintf(stderr, "Out of memory in kol_str_append\\n");
+            exit(1);
+        }
+        s->heap.ptr->data = new_data;
         s->heap.ptr->capacity = new_cap;
     }
-    memcpy(s->heap.ptr->data + la, kol_str_cstr(&other), lb);
+    memcpy(s->heap.ptr->data + la, kol_str_cstr(&rhs), lb);
     s->heap.ptr->data[total] = '\0';
     s->heap.ptr->len = total;
+    kol_str_drop(rhs);
 }
 
 static inline KolStr kol_str_upper(KolStr s) {
@@ -610,7 +605,7 @@ static inline void kol_array_free_strs(kol_array_t* arr) {
     if (arr->data) {
         KolStr* strs = (KolStr*)arr->data;
         for (size_t i = 0; i < arr->len; i++) {
-            kol_arc_release_str(strs[i]);
+            kol_str_drop(strs[i]);
         }
         free(arr->data);
         arr->data = NULL;
@@ -628,9 +623,12 @@ static inline kol_array_t kol_array_clone(const kol_array_t* a) {
 }
 
 static inline kol_array_t kol_array_clone_strs(const kol_array_t* a) {
-    kol_array_t c = kol_array_clone(a);
-    KolStr* strs = (KolStr*)c.data;
-    for (size_t i = 0; i < c.len; i++) kol_arc_retain_str(strs[i]);
+    kol_array_t c = kol_array_create(sizeof(KolStr), a->len);
+    const KolStr* src = (const KolStr*)a->data;
+    for (size_t i = 0; i < a->len; i++) {
+        KolStr item = kol_str_clone(src[i]);
+        kol_array_push(&c, &item);
+    }
     return c;
 }
 
@@ -729,7 +727,7 @@ static inline kol_array_t kol_array_clone_objs(const kol_array_t* a) {
 static inline void kol_array_set_str(kol_array_t* a, size_t i, KolStr v, const char* file, int line) {
     if (i >= a->len) kol_panic(file, line, "Array index out of bounds");
     KolStr* strs = (KolStr*)a->data;
-    kol_arc_release_str(strs[i]);
+    kol_str_drop(strs[i]);
     strs[i] = v;
 }
 
@@ -1311,15 +1309,15 @@ static inline KolStr kol_json_get_raw(KolStr json, KolStr key) {
 }
 static inline KolStr kol_json_get_string(KolStr json, KolStr key) {
     KolStr raw = kol_json_get_raw(json, key); const char* p = kol_str_cstr(&raw);
-    if (*p != '"') { kol_arc_release_str(raw); return kol_str_create(""); }
-    size_t n = strlen(p); char* out=(char*)malloc(n+1); if(!out){kol_arc_release_str(raw);return kol_str_create("");}
+    if (*p != '"') { kol_str_drop(raw); return kol_str_create(""); }
+    size_t n = strlen(p); char* out=(char*)malloc(n+1); if(!out){kol_str_drop(raw);return kol_str_create("");}
     size_t j=0;
     for (size_t i=1; i+1<n; i++) {
         char c=p[i];
         if(c=='\\' && i+1<n-1) { char e=p[++i]; if(e=='n')c='\n'; else if(e=='r')c='\r'; else if(e=='t')c='\t'; else if(e=='b')c='\b'; else if(e=='f')c='\f'; else if(e=='u') { out[j++]='\\';out[j++]='u'; for(int z=0;z<4&&i+1<n-1;z++)out[j++]=p[++i]; continue; } else c=e; }
         out[j++]=c;
     }
-    out[j]=0; KolStr result=kol_str_create(out); free(out); kol_arc_release_str(raw); return result;
+    out[j]=0; KolStr result=kol_str_create(out); free(out); kol_str_drop(raw); return result;
 }
 static inline int64_t kol_json_array_len(KolStr json) {
     const char* p=kol_json_ws(kol_str_cstr(&json)); if(*p++!='[')return -1; p=kol_json_ws(p); if(*p==']')return 0;
@@ -1382,13 +1380,13 @@ static inline bool kol_fs_is_separator(char c) {
 }
 static inline int64_t kol_fs_mkdirs(KolStr path) {
     const char* src=kol_str_cstr(&path); size_t n=strlen(src); if(n==0)return -1; char* b=(char*)malloc(n+1); if(!b)return -1; memcpy(b,src,n+1);
-    for(size_t i=1;i<=n;i++) if(kol_fs_is_separator(b[i]) || b[i]=='\0') { char save=b[i]; b[i]=0; if(b[0]) { KolStr prefix=kol_str_create(b); bool is_dir=kol_fs_is_dir(prefix); kol_arc_release_str(prefix); if(!is_dir) {
+    for(size_t i=1;i<=n;i++) if(kol_fs_is_separator(b[i]) || b[i]=='\0') { char save=b[i]; b[i]=0; if(b[0]) { KolStr prefix=kol_str_create(b); bool is_dir=kol_fs_is_dir(prefix); kol_str_drop(prefix); if(!is_dir) {
 #ifndef _WIN32
         if(mkdir(b,0777)!=0 && errno!=EEXIST) { free(b); return -1; }
 #else
         if(_mkdir(b)!=0 && errno!=EEXIST) { free(b); return -1; }
 #endif
-        KolStr verify=kol_str_create(b); bool made=kol_fs_is_dir(verify); kol_arc_release_str(verify); if(!made) { free(b); return -1; }
+        KolStr verify=kol_str_create(b); bool made=kol_fs_is_dir(verify); kol_str_drop(verify); if(!made) { free(b); return -1; }
     } } b[i]=save; }
     free(b); return 0;
 }
@@ -1492,11 +1490,11 @@ static inline KolStr kol_http_get_raw(KolStr url, int64_t timeout_ms) {
     else if(*target_src=='?') {const char* frag=strchr(target_src,'#');size_t n=frag?(size_t)(frag-target_src):strlen(target_src);target=(char*)malloc(n+2);if(target){target[0]='/';memcpy(target+1,target_src,n);target[n+1]=0;}}
     else {target=(char*)malloc(2);if(target){target[0]='/';target[1]=0;}}
     if(!target){free(hostname);free(authority);return kol_str_create("");}
-    KolStr h=kol_str_create(hostname);free(hostname);int64_t fd=kol_net_connect(h,port,timeout_ms);kol_arc_release_str(h);
+    KolStr h=kol_str_create(hostname);free(hostname);int64_t fd=kol_net_connect(h,port,timeout_ms);kol_str_drop(h);
     if(fd<0){free(target);free(authority);return kol_str_create("");}
     size_t tlen=strlen(target);char* req=(char*)malloc(tlen+auth_len+128);if(!req){kol_net_close(fd);free(target);free(authority);return kol_str_create("");}
     snprintf(req,tlen+auth_len+128,"GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\nUser-Agent: KOL/0.1\r\n\r\n",target,authority);free(target);free(authority);
-    KolStr rq=kol_str_create(req);free(req);kol_net_send(fd,rq);kol_arc_release_str(rq);
+    KolStr rq=kol_str_create(req);free(req);kol_net_send(fd,rq);kol_str_drop(rq);
     size_t cap=8192,len=0;char* out=(char*)malloc(cap);if(!out){kol_net_close(fd);return kol_str_create("");}
     for(;;){if(cap-len<2048){if(cap>=16*1024*1024)break;cap*=2;char* t=(char*)realloc(out,cap);if(!t)break;out=t;}ssize_t n=recv((int)fd,out+len,cap-len-1,0);if(n<=0)break;len+=(size_t)n;if(len>=16*1024*1024)break;}
     out[len]=0;kol_net_close(fd);KolStr result=kol_str_create(out);free(out);return result;
