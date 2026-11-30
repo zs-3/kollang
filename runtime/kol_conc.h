@@ -421,7 +421,7 @@ KOL_FN void kol_channel_destroy(KolObj* o) {
     KolChannel* ch = (KolChannel*)o;
     if (ch->elem_kind == KOL_ELEM_STR) {
         for (size_t i = 0; i < ch->len; i++)
-            kol_arc_release_str(*(KolStr*)(ch->buf + ((ch->head + i) % ch->cap) * ch->elem_size));
+            kol_str_drop(*(KolStr*)(ch->buf + ((ch->head + i) % ch->cap) * ch->elem_size));
     }
     pthread_mutex_destroy(&ch->mu);
     pthread_cond_destroy(&ch->not_empty);
