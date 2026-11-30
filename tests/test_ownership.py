@@ -264,7 +264,7 @@ end
 end
 """)
         self.assertIn("int64_t _kol_method_result_", code)
-        self.assertIn("_kol_drop_array_list_str(&(_kol_arr_", code)
+        self.assertIn("_kol_drop_array_list_str(&(_kol_method_receiver_", code)
 
     def test_fresh_struct_receiver_is_dropped_after_user_method(self):
         code = self.compile_source("""type Box
@@ -281,7 +281,7 @@ end
 """)
         self.assertIn("_kol_method_Box_read", code)
         self.assertIn("kol_str_clone((self->value))", code)
-        self.assertIn("_kol_drop_Box(&(_kol_struct_Box", code)
+        self.assertIn("_kol_drop_Box(&(_kol_method_receiver_", code)
 
 
     def test_extern_calls_drop_fresh_owned_arguments(self):
@@ -295,5 +295,19 @@ end
         self.assertIn("kol_quote(_kol_call_arg_", code)
         self.assertIn("kol_str_drop(_kol_call_arg_", code)
 
+
+    def test_function_return_list_receiver_is_materialized_before_drop(self):
+        code = self.compile_source("""fn make_values() -> [float]
+    return [1.0, 2.0, 3.0]
+end
+
+fn main()
+    let count = make_values().len()
+    print(count)
+end
+""")
+        self.assertIn("kol_array_t _kol_method_receiver_", code)
+        self.assertIn("_kol_fn_make_values()", code)
+        self.assertIn("_kol_drop_array_list_float(&(_kol_method_receiver_", code)
 if __name__ == "__main__":
     unittest.main()
