@@ -30,7 +30,9 @@ def run_tests():
         res = subprocess.run([sys.executable, "kol.py", "run", test_file], capture_output=True, text=True)
         if res.returncode != 0:
             print("FAILED (Compilation/Runtime Error)")
-            print(res.stderr)
+            # Some compiler and runtime diagnostics are written to stdout;
+            # preserve both streams so CI failures remain actionable.
+            print(res.stdout + res.stderr)
             failed += 1
             continue
 
