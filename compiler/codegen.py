@@ -935,7 +935,7 @@ class Codegen:
                 iterable_key = self._infer_expr_type(stmt.iterable)
                 arr_c = self._gen_expr(stmt.iterable)
                 iterable_is_owned = (
-                    self._owns_value(iterable_key)
+                    (iterable_key == "list" or iterable_key.startswith("list_"))
                     and not self._is_borrowed_expr(stmt.iterable)
                 )
                 if iterable_is_owned:
