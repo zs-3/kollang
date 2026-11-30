@@ -129,7 +129,7 @@ end
         self.assertIn("static Bag _kol_clone_Bag(Bag value);", code)
         self.assertIn("static void _kol_drop_Bag(Bag *value);", code)
         self.assertIn("_kol_drop_array_list_int", code)
-        self.assertIn("kol_array_drop_with(value, NULL)", code)
+        self.assertIn("kol_array_free(value)", code)
 
     def test_string_owned_value_codegen_contains_no_string_arc(self):
         code = self.compile_source("""fn main()
