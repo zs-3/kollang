@@ -20,7 +20,7 @@ class OwnershipPlannerTests(unittest.TestCase):
 
     def test_string_uses_retain_and_release(self):
         shape = OwnershipPlanner().layout(ann("str"))
-        self.assertEqual((shape.clone_op, shape.drop_op), ("kol_arc_retain_str", "kol_arc_release_str"))
+        self.assertEqual((shape.clone_op, shape.drop_op), ("kol_str_clone", "kol_str_drop"))
         self.assertTrue(shape.owns_resources)
 
     def test_handles_are_shared_not_deep_cloned(self):
