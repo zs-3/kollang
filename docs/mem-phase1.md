@@ -6,22 +6,30 @@ Replace scattered, shallow cleanup decisions with a single recursive ownership
 description that code generation can use consistently for initialization,
 assignment, parameter passing, returns, containers, and scope cleanup.
 
-## First implementation slice
+## Implemented foundation
 
 - `compiler/ownership.py` builds a pure ownership layout from parsed type ASTs.
-- It classifies primitive values, strings, shared runtime handles, lists,
-  structs, enums, optional/fallible wrappers, and unsupported opaque types.
-- Struct fields and enum variant payloads are recursively represented.
-- Recursive user types (for example `Node` containing `[Node]`) terminate in
-  named reference edges instead of infinite expansion.
-- `tests/test_ownership.py` validates the planner without changing generated
-  program behavior.
+- The code generator now records field-level type keys for structs and enum
+  payloads, including list and nested-list fields.
+- Generated field-wise clone/drop functions recursively handle strings,
+  lists, structs, and enum payloads. Recursive list-of-struct shapes terminate
+  through named generated helpers and forward declarations.
+- Generic runtime array callbacks let generated code deep-clone or recursively
+  drop each owned element without hard-coded list-depth cases.
+- String storage no longer contains a reference count. `kol_str_clone` makes
+  an owned copy and `kol_str_drop` releases it; generated string assignment,
+  return, list insertion/replacement, and aggregate construction use those
+  operations.
+- Lists remain value containers: copying a list clones its backing allocation
+  and recursively clones elements when those elements own resources.
+- Regression fixtures (b)–(e) now exercise the intended clone/drop paths.
 
-This is compiler metadata only: it deliberately does **not** yet emit clone or
-drop C functions, change ARC behavior, or claim to fix any Phase 0 sanitizer
-finding. The next implementation slices should use this plan to generate
-field-wise clone/drop glue, then replace existing special-case cleanup paths
-behind focused sanitizer tests.
+This is the first ownership implementation slice, not the end of the migration.
+Concurrency objects (`KolObj` handles) still use reference counts because
+they are intentionally shared runtime handles. A complete static move/borrow
+analysis, allocator integration, cleanup on every expression/control-flow
+edge, and sanitizer-clean standard-library coverage remain future work. Do
+not declare the whole project ARC-free or the memory overhaul complete yet.
 
 ## Ownership contract to preserve
 
