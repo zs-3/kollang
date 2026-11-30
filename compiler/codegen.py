@@ -1020,21 +1020,11 @@ class Codegen:
                 elif t_inf in self.struct_fields or t_inf in self.enum_defs: ret_type_c = t_inf
 
                 ret_var = stmt.value.name if isinstance(stmt.value, Ident) else None
-                if t_inf.startswith("list") and self._is_borrowed(stmt.value):
-                    is_local = isinstance(stmt.value, Ident) and self._is_local_var(stmt.value.name)
-                    if not is_local:
-                        # the caller owns parameters / elements: return our own copy
-                        val = self._array_clone_expr(val, t_inf)
-                self._emit(f"{ret_type_c} _kol_ret_val = {val};")
-                if self._is_borrowed(stmt.value):
+                if self._is_borrowed_expr(stmt.value):
                     is_local_ret = isinstance(stmt.value, Ident) and self._is_local_var(stmt.value.name)
-                    if not is_local_ret:
-                        # Parameters, fields and elements stay owned by the caller/container:
-                        # the returned value needs its own reference (the caller releases it).
-                        if t_inf == "str":
-                            self._emit("kol_arc_retain_str(_kol_ret_val);")
-                        elif self._is_handle_key(t_inf):
-                            self._emit("kol_obj_retain(_kol_ret_val);")
+                    if not is_local_ret and self._owns_value(t_inf):
+                        val = self._value_clone_expr(val, t_inf)
+                self._emit(f"{ret_type_c} _kol_ret_val = {val};")
                 self._emit_all_active_scope_cleanups(skip_var=ret_var)
                 if current_fn_fallible:
                     if t_inf.startswith("list"): self._emit("return kol_result_ok_arr(_kol_ret_val);")
@@ -2138,21 +2128,11 @@ class Codegen:
                 tmp_l = self._temp_var("str_l")
                 tmp_r = self._temp_var("str_r")
                 res_v = self._temp_var("str_res")
-                # Operands that name existing storage (variables, elements, fields)
-                # are borrowed: retain them so the release below nets to zero.
-                # Everything else is a fresh temporary we own and must release.
-                borrowed = (Ident, IndexExpr, FieldAccess)
-                self._emit(f"KolStr {tmp_l} = {left};")
-                if isinstance(expr.left, borrowed):
-                    self._emit(f"kol_arc_retain_str({tmp_l});")
-                self._emit(f"KolStr {tmp_r} = {right};")
-                if isinstance(expr.right, borrowed):
-                    self._emit(f"kol_arc_retain_str({tmp_r});")
+                self._emit(f"KolStr {tmp_l} = {self._value_clone_expr(left, 'str') if self._is_borrowed_expr(expr.left) else left};")
+                self._emit(f"KolStr {tmp_r} = {self._value_clone_expr(right, 'str') if self._is_borrowed_expr(expr.right) else right};")
                 self._emit(f"KolStr {res_v} = kol_str_concat({tmp_l}, {tmp_r});")
-                # concat appends in place when it can, returning the left operand's buffer:
-                # releasing the left operand then would free the result.
-                self._emit(f"if (!({res_v}.is_heap && {tmp_l}.is_heap && {res_v}.heap.ptr == {tmp_l}.heap.ptr)) kol_arc_release_str({tmp_l});")
-                self._emit(f"kol_arc_release_str({tmp_r});")
+                self._emit(f"kol_str_drop({tmp_l});")
+                self._emit(f"kol_str_drop({tmp_r});")
                 return res_v
             if is_str_cmp and op == "==":
                 return f"kol_str_eq({left}, {right})"
