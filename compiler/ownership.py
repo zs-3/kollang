@@ -1,0 +1,153 @@
+"""Recursive ownership metadata for Kol's C code generator.
+
+This module is intentionally a pure lowering pass: it does not emit C or
+change runtime behavior. It describes the clone/drop operations a type needs,
+so codegen can consume one consistent plan rather than hard-code shallow
+special cases at each assignment, return, and cleanup site.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, Iterable, Optional, Tuple
+
+from compiler.ast_nodes import EnumDecl, StructField, TypeAnnotation, TypeDecl
+
+
+@dataclass(frozen=True)
+class OwnershipField:
+    name: str
+    layout: "OwnershipLayout"
+
+
+@dataclass(frozen=True)
+class OwnershipLayout:
+    """Ownership shape for one Kol type.
+
+    kind is one of: trivial, string, shared_handle, list, struct, enum,
+    optional, fallible, or opaque. Recursive edges are represented as a
+    named reference (kind='struct'/'enum', recursive=True) rather than
+    expanding forever.
+    """
+
+    type_name: str
+    kind: str
+    c_type: str
+    clone_op: str
+    drop_op: str
+    owns_resources: bool = False
+    element: Optional["OwnershipLayout"] = None
+    fields: Tuple[OwnershipField, ...] = ()
+    recursive: bool = False
+
+
+_TRIVIAL = {
+    "int": "int64_t",
+    "float": "double",
+    "bool": "bool",
+    "ptr": "void*",
+    "void": "void",
+}
+_SHARED = {
+    "channel": "KolChannel*",
+    "future": "KolFuture*",
+    "mutex": "KolMutex*",
+    "atomic": "KolAtomic*",
+}
+
+
+class OwnershipPlanner:
+    """Build deterministic recursive clone/drop plans from parsed type ASTs."""
+
+    def __init__(
+        self,
+        type_decls: Iterable[TypeDecl] = (),
+        enum_decls: Iterable[EnumDecl] = (),
+    ):
+        self.types: Dict[str, TypeDecl] = {decl.name: decl for decl in type_decls}
+        self.enums: Dict[str, EnumDecl] = {decl.name: decl for decl in enum_decls}
+
+    def layout(self, annotation: Optional[TypeAnnotation], stack: Tuple[str, ...] = ()) -> OwnershipLayout:
+        if annotation is None:
+            return self.layout_name("int", stack)
+
+        name = annotation.name
+        if annotation.is_optional:
+            inner = self.layout_name(name, stack, annotation.generic_args)
+            return OwnershipLayout(
+                type_name=f"{name}?", kind="optional", c_type=self._optional_ctype(inner),
+                clone_op="clone_optional", drop_op="drop_optional",
+                owns_resources=inner.owns_resources, element=inner,
+            )
+        if annotation.is_fallible:
+            inner = self.layout_name(name, stack, annotation.generic_args)
+            return OwnershipLayout(
+                type_name=f"{name}!", kind="fallible", c_type="KolResult",
+                clone_op="clone_result", drop_op="drop_result",
+                owns_resources=inner.owns_resources, element=inner,
+            )
+        return self.layout_name(name, stack, annotation.generic_args)
+
+    def layout_name(
+        self,
+        name: str,
+        stack: Tuple[str, ...] = (),
+        generic_args: Iterable[TypeAnnotation] = (),
+    ) -> OwnershipLayout:
+        if name in _TRIVIAL:
+            return OwnershipLayout(name, "trivial", _TRIVIAL[name], "copy", "noop")
+        if name == "str":
+            return OwnershipLayout(name, "string", "KolStr", "kol_arc_retain_str", "kol_arc_release_str", True)
+        if name in _SHARED:
+            c_type = _SHARED[name]
+            return OwnershipLayout(name, "shared_handle", c_type, "kol_obj_retain", "kol_obj_release", True)
+        if name == "list":
+            args = tuple(generic_args)
+            child = self.layout(args[0], stack) if args else self.layout_name("any", stack)
+            return OwnershipLayout(
+                type_name=f"[{child.type_name}]", kind="list", c_type="kol_array_t",
+                clone_op="recursive_array_clone", drop_op="recursive_array_drop",
+                owns_resources=True, element=child,
+            )
+        if name in self.types:
+            if name in stack:
+                return OwnershipLayout(name, "struct", name, f"clone_{name}", f"drop_{name}", True, recursive=True)
+            decl = self.types[name]
+            next_stack = stack + (name,)
+            fields = tuple(
+                OwnershipField(field.name, self.layout(field.type_annot, next_stack))
+                for field in decl.fields
+            )
+            owns = any(field.layout.owns_resources for field in fields)
+            return OwnershipLayout(
+                name, "struct", decl.c_name or name, f"clone_{decl.c_name or name}",
+                f"drop_{decl.c_name or name}", owns, fields=fields,
+            )
+        if name in self.enums:
+            if name in stack:
+                return OwnershipLayout(name, "enum", name, f"clone_{name}", f"drop_{name}", True, recursive=True)
+            decl = self.enums[name]
+            next_stack = stack + (name,)
+            variants = tuple(
+                OwnershipField(
+                    variant.name,
+                    OwnershipLayout(
+                        type_name=f"{name}.{variant.name}", kind="variant", c_type=name,
+                        clone_op=f"clone_{name}_{variant.name}",
+                        drop_op=f"drop_{name}_{variant.name}",
+                        owns_resources=any(self.layout(f.type_annot, next_stack).owns_resources for f in variant.fields),
+                        fields=tuple(OwnershipField(f.name, self.layout(f.type_annot, next_stack)) for f in variant.fields),
+                    ),
+                )
+                for variant in decl.variants
+            )
+            return OwnershipLayout(name, "enum", name, f"clone_{name}", f"drop_{name}",
+                                  any(v.layout.owns_resources for v in variants), fields=variants)
+        return OwnershipLayout(name, "opaque", name, "unsupported_clone", "unsupported_drop", False)
+
+    @staticmethod
+    def _optional_ctype(inner: OwnershipLayout) -> str:
+        if inner.type_name == "str":
+            return "KolOptStr"
+        if inner.type_name == "float":
+            return "KolOptFloat"
+        return "KolOptInt"
