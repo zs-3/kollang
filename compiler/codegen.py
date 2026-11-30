@@ -2531,29 +2531,39 @@ class Codegen:
                 elif m_name == "realloc": return f"kol_mem_realloc({args_joined})"
                 elif m_name == "copy": return f"kol_mem_copy({args_joined})"
 
-            obj = self._gen_expr(expr.object)
             obj_t = self._infer_expr_type(expr.object)
 
+            if obj_t == "str":
+                m = expr.method_name
+                string_methods = {
+                    "upper": ("kol_str_upper", "str"),
+                    "lower": ("kol_str_lower", "str"),
+                    "trim": ("kol_str_trim", "str"),
+                    "len": ("kol_str_len", "int"),
+                    "contains": ("kol_str_contains", "bool"),
+                    "starts_with": ("kol_str_starts_with", "bool"),
+                    "ends_with": ("kol_str_ends_with", "bool"),
+                    "replace": ("kol_str_replace", "str"),
+                    "repeat": ("kol_str_repeat", "str"),
+                    "slice": ("kol_str_slice", "str"),
+                    "split": ("kol_str_split", "list_str"),
+                    "index_of": ("kol_str_find", "int"),
+                    "last_index_of": ("kol_str_rfind", "int"),
+                }
+                method_info = string_methods.get(m)
+                if method_info:
+                    c_name, return_key = method_info
+                    call_args = [expr.object] + list(expr.args)
+                    if m == "index_of":
+                        return self._gen_owned_call(c_name, call_args, return_key)[:-1] if False else self._gen_owned_call(
+                            c_name, call_args, return_key
+                        )
+                    return self._gen_owned_call(c_name, call_args, return_key)
+
+            obj = self._gen_expr(expr.object)
             handled = self._gen_handle_method(expr, obj, obj_t)
             if handled is not None:
                 return handled
-
-            if obj_t == "str":
-                arg_strs = [self._gen_expr(a) for a in expr.args]
-                m = expr.method_name
-                if m == "upper": return f"kol_str_upper({obj})"
-                elif m == "lower": return f"kol_str_lower({obj})"
-                elif m == "trim": return f"kol_str_trim({obj})"
-                elif m == "len": return f"((int64_t)kol_str_len({obj}))"
-                elif m == "contains": return f"kol_str_contains({obj}, {arg_strs[0]})"
-                elif m == "starts_with": return f"kol_str_starts_with({obj}, {arg_strs[0]})"
-                elif m == "ends_with": return f"kol_str_ends_with({obj}, {arg_strs[0]})"
-                elif m == "replace": return f"kol_str_replace({obj}, {arg_strs[0]}, {arg_strs[1]})"
-                elif m == "repeat": return f"kol_str_repeat({obj}, {arg_strs[0]})"
-                elif m == "slice": return f"kol_str_slice({obj}, {arg_strs[0]}, {arg_strs[1]})"
-                elif m == "split": return f"kol_str_split({obj}, {arg_strs[0]})"
-                elif m == "index_of": return f"kol_str_find({obj}, {arg_strs[0]}, 0)"
-                elif m == "last_index_of": return f"kol_str_rfind({obj}, {arg_strs[0]})"
 
             if obj_t.startswith("list") or obj_t == "kol_array_t":
                 m = expr.method_name
