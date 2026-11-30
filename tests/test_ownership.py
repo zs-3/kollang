@@ -208,5 +208,22 @@ end
         self.assertIn("} else {\n        KolStr _kol_call_arg_", code)
 
 
+
+    def test_owned_struct_pop_uses_transfer_helper(self):
+        code = self.compile_source("""type Record
+    label: str
+end
+
+fn main()
+    mut records: [Record] = [Record(label: "first"), Record(label: "second")]
+    let popped = records.pop()
+    print(popped.label)
+end
+""")
+        self.assertIn("kol_array_pop_value(&", code)
+        self.assertIn("Record _kol_popped_", code)
+        self.assertIn("_kol_drop_array_list_Record", code)
+
+
 if __name__ == "__main__":
     unittest.main()
