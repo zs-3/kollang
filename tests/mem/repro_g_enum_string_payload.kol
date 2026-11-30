@@ -1,0 +1,13 @@
+enum Message
+    Empty
+    Text(body: str)
+end
+
+fn main()
+    let message = Text(body: "enum-payload-string-longer-than-fourteen")
+    let copied = message
+    match copied
+        Text(body) -> print(body)
+        _ -> print("empty")
+    end
+end
