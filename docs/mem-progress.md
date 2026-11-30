@@ -2,7 +2,7 @@
 
 ## Current phase
 
-**Phase 0 functional gate: DONE. Phase 1 has not started.**
+**Phase 0 functional gate: DONE. Phase 1 implementation is in progress on `mem-phase1`.**
 
 ## Repository state
 
@@ -15,9 +15,15 @@
   GitHub's default-branch setting; switch it to main in Settings -> Branches
   when ready.
 - mem-phase0 is preserved as a backup/reference branch at the Phase 0 head.
-- The Phase 0 workflow runs on pushes to both main and mem-phase0.
+- The Phase 0/Phase 1 regression workflow runs on pushes to main, mem-phase0 and mem-phase1.
 
-## Done
+## Phase 1 in progress
+
+- Work is isolated on `mem-phase1`; Phase 0 remains untouched on `main` and `mem-phase0`.
+- The first implementation slice adds source-level struct field type metadata and generated clone/drop helpers for structs, strings, handles and typed lists.
+- Validation is pending until the new CI run completes. Any sanitizer findings will be recorded rather than hidden.
+
+## Phase 0 done
 
 - Added KOL_SANITIZE=1 (AddressSanitizer) and KOL_SANITIZE=thread
   (ThreadSanitizer) compiler flags to kol run and kol build.
@@ -83,4 +89,5 @@ concurrency comparisons use the harness's RUNS=3 medians.
   zero leaks, double frees and use-after-free after the ownership rewrite.
 - Current minimal repro (d) does not reproduce the reported list-of-struct
   leak. Keep it, but don't claim that leak has been confirmed or fixed.
-- No data ownership changes or allocator work have started.
+- Phase 1 initial slice: recursive struct clone/drop glue, list fields in struct layouts, and struct/list-of-struct ownership regression coverage. This does not remove string ARC or claim the full ownership migration is complete.
+- Allocator redesign and removal of ARC have not started.

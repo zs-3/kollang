@@ -1,0 +1,34 @@
+type Address
+    line: str
+end
+
+type Contact
+    address: Address
+    tags: [str]
+end
+
+type Bag
+    values: [int]
+end
+
+fn echo_contact(value: Contact) -> Contact
+    return value
+end
+
+fn main()
+    let address = Address(line: "street-long-value-long-enough")
+    let tags: [str] = ["first-entry-is-longer-than-14", "second-entry-is-longer-than-14"]
+    let contact = Contact(address: address, tags: tags)
+    let copied = contact
+    let returned = echo_contact(copied)
+    print(returned.address.line)
+    print(returned.tags.len())
+
+    let contacts = [contact]
+    let contacts_copy = contacts
+    print(contacts_copy.len())
+
+    let bag = Bag(values: [1, 2, 3])
+    let bag_copy = bag
+    print(bag_copy.values.len())
+end

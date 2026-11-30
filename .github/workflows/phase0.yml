@@ -2,7 +2,7 @@ name: Kol Phase 0 gates
 
 on:
   push:
-    branches: [main, mem-phase0]
+    branches: [main, mem-phase0, mem-phase1]
   workflow_dispatch:
 
 permissions:
