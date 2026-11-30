@@ -2079,7 +2079,10 @@ class Codegen:
         self.indent_level -= 1
         self._emit("}")
 
-    def _gen_owned_call(self, callee_name: str, args: List[ASTNode], return_key: str) -> str:
+    def _gen_owned_call(
+        self, callee_name: str, args: List[ASTNode], return_key: str,
+        prefix_args: Optional[List[str]] = None,
+    ) -> str:
         """Drop fresh owned arguments after a call; parameters are borrowed."""
         arg_values = []
         owned_args = []
@@ -2094,7 +2097,8 @@ class Codegen:
             else:
                 arg_values.append(value)
 
-        call_expr = f"{callee_name}({', '.join(arg_values)})"
+        all_values = list(prefix_args or []) + arg_values
+        call_expr = f"{callee_name}({', '.join(all_values)})"
         if not owned_args:
             return call_expr
 
@@ -2586,7 +2590,10 @@ class Codegen:
                     return popped
                 elif m == "contains":
                     if obj_t == "list_str":
-                        return f"kol_array_contains_str(&{obj}, {arg_strs[0]})"
+                        return self._gen_owned_call(
+                            "kol_array_contains_str", expr.args, "bool",
+                            prefix_args=[f"&{obj}"],
+                        )
                     else:
                         return f"kol_array_contains_int(&{obj}, {arg_strs[0]})"
                 elif m == "push":
@@ -2600,15 +2607,18 @@ class Codegen:
                     return f"kol_array_push(&{obj}, &{tmp_v})"
 
             if obj_t in self.struct_fields or (obj_t in self.type_impl_methods and expr.method_name in self.type_impl_methods[obj_t]):
-                arg_strs = [self._gen_expr(a) for a in expr.args]
                 obj_ptr = obj if (isinstance(expr.object, Ident) and expr.object.name == "self") else f"&{obj}"
-                args_all = [obj_ptr] + arg_strs
-                return f"_kol_method_{obj_t}_{expr.method_name}({', '.join(args_all)})"
+                return_key = self.type_impl_methods.get(obj_t, {}).get(expr.method_name, "void")
+                return self._gen_owned_call(
+                    f"_kol_method_{obj_t}_{expr.method_name}", expr.args, return_key,
+                    prefix_args=[obj_ptr],
+                )
 
-            arg_strs = [self._gen_expr(a) for a in expr.args]
             obj_ptr = obj if (isinstance(expr.object, Ident) and expr.object.name == "self") else f"&{obj}"
-            args_all = [obj_ptr] + arg_strs
-            return f"_kol_method_{expr.method_name}({', '.join(args_all)})"
+            return self._gen_owned_call(
+                f"_kol_method_{expr.method_name}", expr.args, "void",
+                prefix_args=[obj_ptr],
+            )
 
         return "0"
 
