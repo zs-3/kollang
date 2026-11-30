@@ -2565,11 +2565,19 @@ class Codegen:
                 elif m == "reverse":
                     return f"kol_array_reverse(&{obj})"
                 elif m == "pop":
-                    if obj_t == "list_str": return f"kol_array_pop_str(&{obj})"
-                    if obj_t == "list_float": return f"kol_array_pop_float(&{obj})"
-                    if obj_t == "list_bool": return f"kol_array_pop_bool(&{obj})"
-                    if obj_t == "list_int" or obj_t == "list": return f"kol_array_pop_int(&{obj})"
-                    return f"kol_array_pop(&{obj})"
+                    elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
+                    if elem_key == "str": return f"kol_array_pop_str(&{obj})"
+                    if elem_key == "float": return f"kol_array_pop_float(&{obj})"
+                    if elem_key == "bool": return f"kol_array_pop_bool(&{obj})"
+                    if elem_key == "int": return f"kol_array_pop_int(&{obj})"
+                    elem_c = self._ctype_of_key(elem_key)
+                    popped = self._temp_var("popped")
+                    self._emit(f"{elem_c} {popped} = {{0}};")
+                    self._emit(f"kol_array_pop_value(&{obj}, &{popped});")
+                    if not self._is_borrowed_expr(expr.object):
+                        for line in self._drop_owned_value(obj, obj_t):
+                            self._emit(line)
+                    return popped
                 elif m == "contains":
                     if obj_t == "list_str":
                         return f"kol_array_contains_str(&{obj}, {arg_strs[0]})"
@@ -2797,7 +2805,7 @@ class Codegen:
                     "push": "void", "reverse": "void"
                 }
                 if expr.method_name == "pop" and obj_t.startswith("list_"):
-                    return obj_t[5:] if obj_t[5:] in ("str", "float", "bool") else "int"
+                    return obj_t[5:]
                 if expr.method_name in list_method_types:
                     return list_method_types[expr.method_name]
             if expr.method_name in ["upper", "lower", "trim", "greet"]:
