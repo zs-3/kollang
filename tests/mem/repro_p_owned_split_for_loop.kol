@@ -1,0 +1,5 @@
+fn main()
+    for part in "alpha,beta,gamma".split(",")
+        print(part)
+    end
+end
