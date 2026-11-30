@@ -256,5 +256,32 @@ end
         cond_test = code.index("if (!(_kol_short_circuit_", loop_start)
         self.assertLess(loop_start, cond_cleanup)
         self.assertLess(cond_cleanup, cond_test)
+
+    def test_fresh_list_receiver_is_dropped_after_len(self):
+        code = self.compile_source("""fn main()
+    let count = ["a long owned string inside a temporary list"].len()
+    print(count)
+end
+""")
+        self.assertIn("int64_t _kol_method_result_", code)
+        self.assertIn("_kol_drop_array_list_str(&(_kol_arr_", code)
+
+    def test_fresh_struct_receiver_is_dropped_after_user_method(self):
+        code = self.compile_source("""type Box
+    value: str
+    fn read() -> str
+        return self.value
+    end
+end
+
+fn main()
+    let value = Box(value: "owned method receiver string").read()
+    print(value)
+end
+""")
+        self.assertIn("_kol_method_Box_read", code)
+        self.assertIn("kol_str_clone(self->value)", code)
+        self.assertIn("_kol_drop_Box(&(_kol_struct_Box", code)
+
 if __name__ == "__main__":
     unittest.main()
