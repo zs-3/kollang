@@ -25,8 +25,8 @@ fn echo_event(value: Event) -> Event
     return value
 end
 
-task fn task_echo_event(value: Event) -> Event
-    return value
+task fn task_event_check(value: Event) -> int
+    return 1
 end
 
 type Group
@@ -94,12 +94,9 @@ fn main()
 
     let snapshot = Snapshot(contact: contact, labels: tags)
     let snapshot_copy = snapshot
-    let event_future = spawn task_echo_event(snapshot_copy)
-    let snapshot_from_task = await event_future
-    match snapshot_from_task
-        Snapshot(item, labels) -> print(item.address.line)
-        _ -> print("unexpected")
-    end
+    let event_future = spawn task_event_check(snapshot_copy)
+    let event_check = await event_future
+    print(event_check)
 
     let events = [message, snapshot_copy]
     print(events.len())

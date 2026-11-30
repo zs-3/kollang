@@ -279,6 +279,17 @@ class Codegen:
                 or key in self.struct_fields
                 or (self._enum_has_payload(key) and key in self.ownership_glue_keys))
 
+    def _aggregate_key_needs_glue(self, key: str) -> bool:
+        """True only for generated struct/enum clone/drop helpers.
+
+        Lists, strings and handles have dedicated clone/retain paths and must
+        not be routed through an aggregate helper unless they are fields owned
+        recursively by a struct or enum.
+        """
+        return key in self.struct_fields or (
+            key in self.enum_defs and key in self.ownership_glue_keys
+        )
+
     def _collect_ownership_glue_keys(self) -> List[str]:
         """Collect ownership-relevant types reachable through struct fields."""
         keys = set()
@@ -2386,11 +2397,13 @@ class Codegen:
                 elem_key = self._infer_expr_type(elem)
                 if elem_type_c == "KolStr" and self._is_borrowed(elem):
                     self._emit(f"kol_arc_retain_str({tmp_elem});")
-                elif self._ownership_key_needs_glue(elem_key) and self._is_borrowed(elem):
+                elif self._aggregate_key_needs_glue(elem_key) and self._is_borrowed(elem):
                     cloned_elem = self._temp_var("cloned_elem")
                     self._emit(f"{elem_key} {cloned_elem} = {{0}};")
                     self._emit_ownership_clone(cloned_elem, tmp_elem, elem_key)
                     tmp_elem = cloned_elem
+                elif self._is_handle_key(elem_key) and self._is_borrowed(elem):
+                    self._emit(f"kol_obj_retain({tmp_elem});")
                 elif elem_type_c == "kol_array_t" and self._is_borrowed(elem):
                     self._emit(f"{tmp_elem} = {self._array_clone_expr(tmp_elem, elem_key)};")
                 self._emit(f"kol_array_push(&{arr_var}, &{tmp_elem});")
@@ -2585,7 +2598,9 @@ class Codegen:
                     self._emit(f"{elem_t} {tmp_v} = {arg_strs[0]};")
                     if obj_t == "list_str" and self._is_borrowed(expr.args[0]):
                         self._emit(f"kol_arc_retain_str({tmp_v});")
-                    elif obj_t.startswith("list_") and self._ownership_key_needs_glue(obj_t[5:]) and self._is_borrowed(expr.args[0]):
+                    elif obj_t.startswith("list_") and self._is_handle_key(obj_t[5:]) and self._is_borrowed(expr.args[0]):
+                        self._emit(f"kol_obj_retain({tmp_v});")
+                    elif obj_t.startswith("list_") and self._aggregate_key_needs_glue(obj_t[5:]) and self._is_borrowed(expr.args[0]):
                         cloned_v = self._temp_var("cloned_push_elem")
                         self._emit(f"{elem_t} {cloned_v} = {{0}};")
                         self._emit_ownership_clone(cloned_v, tmp_v, obj_t[5:])
