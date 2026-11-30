@@ -2,7 +2,7 @@
 
 ## Current phase
 
-**Phase 0 functional gate: DONE. Phase 1: ownership metadata foundation in progress.**
+**Phase 0 functional gate: DONE. Phase 1: generated value ownership implementation in progress.**
 
 ## Repository state
 
@@ -97,3 +97,20 @@ concurrency comparisons use the harness's RUNS=3 medians.
 - This first slice changes compiler metadata only. Generated C ownership
   behavior is not yet changed, and no Phase 0 sanitizer finding is claimed
   fixed.
+
+ 
+### Phase 1 implementation update
+
+- Removed per-string reference counts from `KolStrHeap`; strings now use
+  explicit deep clone and drop operations.
+- Added generic runtime array clone/drop callbacks and generated type-specific
+  wrappers for lists.
+- Added recursive struct clone/drop glue and active-variant enum payload glue.
+- Routed variable initialization, assignment, field construction, list push,
+  indexed replacement, borrowed return values, task transfer, and string
+  concatenation through explicit clone/drop operations where the current type
+  information is available.
+- Concurrency handles remain separately refcounted shared runtime objects.
+- The full static ownership checker, arena/allocator work, and all-expression
+  temporary cleanup are not complete. Sanitizer results must determine which
+  of these paths are actually correct before widening the scope.
