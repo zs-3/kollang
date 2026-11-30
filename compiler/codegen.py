@@ -1149,9 +1149,16 @@ class Codegen:
             self.in_system_block = old_sys
 
         else:
+            value_key = self._infer_expr_type(stmt)
             expr = self._gen_expr(stmt)
             if expr:
-                self._emit(f"{expr};")
+                if self._owns_value(value_key) and not self._is_borrowed_expr(stmt):
+                    discarded = self._temp_var("discarded")
+                    self._emit(f"{self._ctype_of_key(value_key)} {discarded} = {expr};")
+                    for line in self._drop_owned_value(discarded, value_key):
+                        self._emit(line)
+                else:
+                    self._emit(f"{expr};")
 
     def _gen_var_decl(self, decl: VarDecl, global_scope: bool = False):
         if decl.is_const:
