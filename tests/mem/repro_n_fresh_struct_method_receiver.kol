@@ -1,0 +1,11 @@
+type Box
+    value: str
+    fn read() -> str
+        return self.value
+    end
+end
+
+fn main()
+    let value = Box(value: "owned method receiver string").read()
+    print(value)
+end
