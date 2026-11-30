@@ -1,7 +1,8 @@
 import os, sys, time, json, statistics, subprocess
+HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = int(os.environ.get("RUNS", 7))
 def run(cmd):
-    p = subprocess.run(["./launch"] + cmd, capture_output=True)
+    p = subprocess.run(["./launch"] + cmd, cwd=HERE, capture_output=True)
     rss_kb, ut, st, wall, status = p.stderr.decode().split()
     assert int(status) == 0, (cmd, status)
     return p.stdout.decode().strip(), float(wall), float(ut) + float(st), int(rss_kb) / 1024
@@ -24,4 +25,4 @@ for bn, langs in B.items():
                                    wall_max=max(r[1] for r in rows), cpu=statistics.median(r[2] for r in rows), rss=max(r[3] for r in rows))
         r = res[f"{bn}/{lang}"]
         print(f"{bn:9} {lang:4} wall={r['wall']:.3f}s [{r['wall_min']:.3f}-{r['wall_max']:.3f}] cpu={r['cpu']:.3f}s rss={r['rss']:.1f}MB out={r['out']}", flush=True)
-json.dump(res, open("results.json","w"), indent=1)
+json.dump(res, open(os.path.join(HERE,"results.json"),"w"), indent=1)
