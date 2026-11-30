@@ -785,6 +785,9 @@ class Codegen:
             elif isinstance(decl, TypeDecl):
                 self._collect_type_decl(decl)
 
+        # Test runners need the same generated ownership helpers as normal builds.
+        self._generate_ownership_glue()
+
         # Forward declarations
         for decl in all_nodes:
             if isinstance(decl, FunctionDecl) and not decl.generic_params and decl.name != "main":

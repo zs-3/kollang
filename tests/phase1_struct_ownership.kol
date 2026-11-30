@@ -25,6 +25,10 @@ fn echo_event(value: Event) -> Event
     return value
 end
 
+task fn task_echo_event(value: Event) -> Event
+    return value
+end
+
 type Group
     matrix: [[Contact]]
     event: Event
@@ -90,6 +94,13 @@ fn main()
 
     let snapshot = Snapshot(contact: contact, labels: tags)
     let snapshot_copy = snapshot
+    let event_future = spawn task_echo_event(snapshot_copy)
+    let snapshot_from_task = await event_future
+    match snapshot_from_task
+        Snapshot(item, labels) -> print(item.address.line)
+        _ -> print("unexpected")
+    end
+
     let events = [message, snapshot_copy]
     print(events.len())
 
