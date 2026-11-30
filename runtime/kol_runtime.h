@@ -627,6 +627,38 @@ static inline kol_array_t kol_array_clone(const kol_array_t* a) {
     return c;
 }
 
+/* Element-aware array clone/drop used by generated struct ownership glue. */
+typedef void (*kol_array_clone_item_fn)(void*, const void*);
+typedef void (*kol_array_drop_item_fn)(void*);
+
+static inline kol_array_t kol_array_clone_with(const kol_array_t* a, size_t fallback_elem_size,
+                                                kol_array_clone_item_fn clone_item) {
+    size_t elem_size = a->elem_size ? a->elem_size : fallback_elem_size;
+    kol_array_t c = kol_array_create(elem_size, a->len);
+    for (size_t i = 0; i < a->len; i++) {
+        void* dst = (char*)c.data + (i * elem_size);
+        const void* src = (const char*)a->data + (i * elem_size);
+        memcpy(dst, src, elem_size);
+        if (clone_item) clone_item(dst, src);
+        c.len++;
+    }
+    return c;
+}
+
+static inline void kol_array_free_with(kol_array_t* a, kol_array_drop_item_fn drop_item) {
+    if (a->data) {
+        if (drop_item) {
+            for (size_t i = 0; i < a->len; i++) {
+                drop_item((char*)a->data + (i * a->elem_size));
+            }
+        }
+        free(a->data);
+        a->data = NULL;
+    }
+    a->len = 0;
+    a->capacity = 0;
+}
+
 static inline kol_array_t kol_array_clone_strs(const kol_array_t* a) {
     kol_array_t c = kol_array_clone(a);
     KolStr* strs = (KolStr*)c.data;

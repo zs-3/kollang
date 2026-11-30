@@ -1,0 +1,111 @@
+type Address
+    line: str
+end
+
+type Contact
+    address: Address
+    tags: [str]
+end
+
+type Bag
+    values: [int]
+end
+
+type Note
+    text: str
+end
+
+enum Event
+    Message(text: str)
+    Snapshot(contact: Contact, labels: [str])
+    Empty
+end
+
+fn echo_event(value: Event) -> Event
+    return value
+end
+
+task fn task_event_check(value: Event) -> int
+    return 1
+end
+
+type Group
+    matrix: [[Contact]]
+    event: Event
+end
+
+fn echo_contact(value: Contact) -> Contact
+    return value
+end
+
+task fn task_echo(value: Contact) -> Contact
+    return value
+end
+
+fn main()
+    let address = Address(line: "street-long-value-long-enough")
+    let tags: [str] = ["first-entry-is-longer-than-14", "second-entry-is-longer-than-14"]
+    let contact = Contact(address: address, tags: tags)
+    let copied = contact
+    mut copied_again = contact
+    copied_again = copied_again
+    print(copied_again.tags.len())
+    let returned = echo_contact(copied)
+    print(returned.address.line)
+    print(returned.tags.len())
+
+    let task_future = spawn task_echo(contact)
+    let from_task = await task_future
+    print(from_task.address.line)
+
+    let contacts = [contact]
+    let contacts_copy = contacts
+    print(contacts_copy.len())
+
+    let note = Note(text: "standalone-struct-list-item")
+    let notes = [note]
+    let notes_copy = notes
+    print(notes_copy[0].text)
+    mut notes_mut = notes
+    notes_mut[0] = note
+    print(notes_mut[0].text)
+
+    let addr_line = "nested-constructor-borrowed-string"
+    let address2 = Address(line: "replacement-address-line")
+    mut editable = Contact(address: Address(line: addr_line), tags: tags)
+    editable.address = address2
+    editable.address.line = "changed-nested-line"
+    print(editable.address.line)
+
+    let bag = Bag(values: [1, 2, 3])
+    let bag_copy = bag
+    print(bag_copy.values.len())
+
+    let message_text = "message-payload-owned-by-the-enum"
+    let message = Message(text: message_text)
+    let message_copy = message
+    mut message_again = message
+    message_again = message_again
+    let echoed = echo_event(message_copy)
+    match echoed
+        Message(text) -> print(text)
+        _ -> print("unexpected")
+    end
+
+    let snapshot = Snapshot(contact: contact, labels: tags)
+    let snapshot_copy = snapshot
+    let event_future = spawn task_event_check(snapshot_copy)
+    let event_check = await event_future
+    print(event_check)
+
+    let events = [message, snapshot_copy]
+    print(events.len())
+
+    let group = Group(matrix: [[contact]], event: snapshot_copy)
+    let group_copy = group
+    print(group_copy.matrix[0][0].address.line)
+    match group_copy.event
+        Snapshot(item, labels) -> print(item.address.line)
+        _ -> print("unexpected")
+    end
+end
