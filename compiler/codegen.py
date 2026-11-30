@@ -34,6 +34,7 @@ class Codegen:
         self.struct_fields: Dict[str, List[tuple]] = {}
         # Preserve language-level field types; C layout types lose ownership detail.
         self.struct_field_types: Dict[str, List[tuple]] = {}
+        self.ownership_glue_keys: Set[str] = set()
         self.nested_type_registry: Dict[str, str] = {}
         self.type_impl_methods: Dict[str, Dict[str, str]] = {}
         self.type_constants: Dict[str, Dict[str, str]] = {}
@@ -274,6 +275,7 @@ class Codegen:
         """Emit recursive clone/drop helpers for struct-owned values."""
         keys = self._collect_ownership_glue_keys()
         key_set = set(keys)
+        self.ownership_glue_keys = key_set
         for key in keys:
             self.proto_decls.append(
                 f"static inline void {self._ownership_fn('clone', key)}(void *dst, const void *src);"
@@ -1706,12 +1708,12 @@ class Codegen:
             return [f"kol_arc_retain_str({ref});"]
         if self._is_handle_key(key):
             return [f"kol_obj_retain({ref});"]
+        if key.startswith("list_") and key in self.ownership_glue_keys:
+            return [f"{ref} = _kol_array_clone_{key}(&{ref});"]
         nested = self._nested_list_call_args(key)
         if nested:
             depth, leaf_kind = nested
             return [f"{ref} = kol_array_clone_deep(&{ref}, {depth}, {leaf_kind});"]
-        if key.startswith("list_") and key[5:] in self.struct_fields:
-            return [f"{ref} = kol_array_clone_with(&{ref}, sizeof({key[5:]}), _kol_clone_{key[5:]});"]
         if key.startswith("list_") and self._is_handle_key(key[5:]):
             return [f"{ref} = kol_array_clone(&{ref});", f"kol_array_retain_objs(&{ref});"]
         if key == "list_str":
@@ -1727,12 +1729,12 @@ class Codegen:
             return [f"kol_arc_release_str({ref});"]
         if self._is_handle_key(key):
             return [f"kol_obj_release({ref});"]
+        if key.startswith("list_") and key in self.ownership_glue_keys:
+            return [f"_kol_array_drop_{key}(&{ref});"]
         nested = self._nested_list_call_args(key)
         if nested:
             depth, leaf_kind = nested
             return [f"kol_array_free_deep(&{ref}, {depth}, {leaf_kind});"]
-        if key.startswith("list_") and key[5:] in self.struct_fields:
-            return [f"kol_array_free_with(&{ref}, _kol_drop_{key[5:]});"]
         if key.startswith("list_") and self._is_handle_key(key[5:]):
             return [f"kol_array_free_objs(&{ref});"]
         if key == "list_str":
@@ -2568,12 +2570,12 @@ class Codegen:
         return any(n == name for scope in self.scope_stack for (n, _t) in scope)
 
     def _array_clone_expr(self, arr_c: str, type_key: str) -> str:
+        if type_key.startswith("list_") and type_key in self.ownership_glue_keys:
+            return f"_kol_array_clone_{type_key}(&{arr_c})"
         nested = self._nested_list_call_args(type_key)
         if nested:
             depth, leaf_kind = nested
             return f"kol_array_clone_deep(&{arr_c}, {depth}, {leaf_kind})"
-        if type_key.startswith("list_") and type_key[5:] in self.struct_fields:
-            return f"kol_array_clone_with(&{arr_c}, sizeof({type_key[5:]}), _kol_clone_{type_key[5:]})"
         if type_key.startswith("list_") and self._is_handle_key(type_key[5:]):
             return f"kol_array_clone_objs(&{arr_c})"
         if type_key == "list_str":
