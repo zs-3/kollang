@@ -1,0 +1,4 @@
+fn main()
+    let count = ["a long owned string inside a temporary list"].len()
+    print(count)
+end
