@@ -530,7 +530,8 @@ class Codegen:
         const_section = "\n".join(self.global_consts) + "\n\n" if self.global_consts else ""
         type_section = "\n".join(self.type_decls) + "\n\n" if self.type_decls else ""
         proto_section = "\n".join(self.proto_decls) + "\n\n" if self.proto_decls else ""
-        helper_section = "\n".join(self.helper_funcs) + "\n\n" if self.helper_funcs else ""
+        helpers = self.helper_funcs + self.ownership_helper_funcs
+        helper_section = "\n".join(helpers) + "\n\n" if helpers else ""
 
         full_code = header_inc + const_section + type_section + proto_section + helper_section + "\n".join(body_code)
         return full_code
