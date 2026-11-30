@@ -19,6 +19,10 @@ fn echo_contact(value: Contact) -> Contact
     return value
 end
 
+task fn task_echo(value: Contact) -> Contact
+    return value
+end
+
 fn main()
     let address = Address(line: "street-long-value-long-enough")
     let tags: [str] = ["first-entry-is-longer-than-14", "second-entry-is-longer-than-14"]
@@ -30,6 +34,10 @@ fn main()
     let returned = echo_contact(copied)
     print(returned.address.line)
     print(returned.tags.len())
+
+    let task_future = spawn task_echo(contact)
+    let from_task = await task_future
+    print(from_task.address.line)
 
     let contacts = [contact]
     let contacts_copy = contacts
