@@ -1325,9 +1325,15 @@ class Codegen:
                 struct_name = f"{decl.value.callee.target.name}_{decl.value.callee.field_name}"
                 self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
                 field_keys = dict(self.struct_field_keys.get(struct_name, []))
-                for arg_name, arg_expr in decl.value.named_args:
-                    val_c = self._gen_expr(arg_expr)
+                assignments = decl.value.named_args if decl.value.named_args else [
+                    (self.struct_fields[struct_name][i][0], arg) for i, arg in enumerate(decl.value.args)
+                ]
+                for arg_name, arg_expr in assignments:
                     field_key = field_keys.get(arg_name, "int")
+                    if isinstance(arg_expr, ListExpr) and not arg_expr.elements and field_key.startswith("list_"):
+                        self.list_type_hint = field_key
+                    val_c = self._gen_expr(arg_expr)
+                    self.list_type_hint = None
                     if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
                         val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
@@ -1335,9 +1341,15 @@ class Codegen:
                 struct_name = decl.value.callee.name
                 self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
                 field_keys = dict(self.struct_field_keys.get(struct_name, []))
-                for arg_name, arg_expr in decl.value.named_args:
-                    val_c = self._gen_expr(arg_expr)
+                assignments = decl.value.named_args if decl.value.named_args else [
+                    (self.struct_fields[struct_name][i][0], arg) for i, arg in enumerate(decl.value.args)
+                ]
+                for arg_name, arg_expr in assignments:
                     field_key = field_keys.get(arg_name, "int")
+                    if isinstance(arg_expr, ListExpr) and not arg_expr.elements and field_key.startswith("list_"):
+                        self.list_type_hint = field_key
+                    val_c = self._gen_expr(arg_expr)
+                    self.list_type_hint = None
                     if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
                         val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
