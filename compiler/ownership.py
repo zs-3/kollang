@@ -96,7 +96,7 @@ class OwnershipPlanner:
         if name in _TRIVIAL:
             return OwnershipLayout(name, "trivial", _TRIVIAL[name], "copy", "noop")
         if name == "str":
-            return OwnershipLayout(name, "string", "KolStr", "kol_arc_retain_str", "kol_arc_release_str", True)
+            return OwnershipLayout(name, "string", "KolStr", "kol_str_clone", "kol_str_drop", True)
         if name in _SHARED:
             c_type = _SHARED[name]
             return OwnershipLayout(name, "shared_handle", c_type, "kol_obj_retain", "kol_obj_release", True)
