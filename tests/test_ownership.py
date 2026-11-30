@@ -142,6 +142,52 @@ end
         self.assertIn("kol_str_drop(_kol_second)", code)
         self.assertNotIn("kol_arc_", code)
 
+    def test_script_entrypoint_drops_top_level_owned_values(self):
+        code = self.compile_source("""let name = "a top-level heap string"
+let values = [name]
+print(values.len())
+""")
+        self.assertIn("kol_str_drop(_kol_name)", code)
+        self.assertIn("_kol_drop_array_list_str(&(_kol_values))", code)
+        self.assertLess(code.index("_kol_drop_array_list_str(&(_kol_values))"), code.rindex("return 0;"))
+
+    def test_enum_payload_clone_and_drop_glue_is_emitted(self):
+        code = self.compile_source("""enum Message
+    Empty
+    Text(body: str)
+end
+
+fn main()
+    let message = Text(body: "an enum payload string")
+    let copied = message
+    print(1)
+end
+""")
+        self.assertIn("static Message _kol_clone_Message(Message value);", code)
+        self.assertIn("static void _kol_drop_Message(Message *value);", code)
+        self.assertIn("case Message_Text:", code)
+        self.assertIn("kol_str_clone(value.data.Text.body)", code)
+        self.assertIn("kol_str_drop(value->data.Text.body)", code)
+
+    def test_recursive_struct_list_glue_uses_forward_prototypes(self):
+        code = self.compile_source("""type Node
+    name: str
+    children: [Node]
+end
+
+fn main()
+    let root = Node(name: "root", children: [])
+    let copy = root
+    print(copy.children.len())
+end
+""")
+        self.assertIn("static Node _kol_clone_Node(Node value);", code)
+        self.assertIn("static void _kol_drop_Node(Node *value);", code)
+        self.assertIn("static void _kol_clone_elem_Node(void *dst, const void *src);", code)
+        self.assertIn("static void _kol_drop_elem_Node(void *value);", code)
+        self.assertIn("_kol_clone_array_list_Node", code)
+        self.assertIn("_kol_drop_array_list_Node", code)
+
 
 if __name__ == "__main__":
     unittest.main()
