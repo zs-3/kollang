@@ -2583,9 +2583,17 @@ class Codegen:
                     return self._gen_owned_call(c_name, call_args, return_key)
 
             obj = self._gen_expr(expr.object)
+            receiver_is_owned = not self._is_borrowed_expr(expr.object) and self._owns_value(obj_t)
+            if receiver_is_owned:
+                receiver_temp = self._temp_var("method_receiver")
+                self._emit(f"{self._ctype_of_key(obj_t)} {receiver_temp} = {obj};")
+                obj = receiver_temp
+
             handled = self._gen_handle_method(expr, obj, obj_t)
             if handled is not None:
-                return handled
+                return self._finish_owned_receiver(
+                    handled, obj, obj_t, self._infer_expr_type(expr), expr.object
+                )
 
             if obj_t.startswith("list") or obj_t == "kol_array_t":
                 m = expr.method_name
