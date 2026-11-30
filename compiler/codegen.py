@@ -932,7 +932,19 @@ class Codegen:
                 self.indent_level -= 1
                 self._emit("}")
             else:
+                iterable_key = self._infer_expr_type(stmt.iterable)
                 arr_c = self._gen_expr(stmt.iterable)
+                iterable_is_owned = (
+                    self._owns_value(iterable_key)
+                    and not self._is_borrowed_expr(stmt.iterable)
+                )
+                if iterable_is_owned:
+                    self._push_scope()
+                    iterable_temp = self._temp_var("for_iterable")
+                    self._emit(f"{self._ctype_of_key(iterable_key)} {iterable_temp} = {arr_c};")
+                    self.scope_stack[-1].append((iterable_temp, iterable_key))
+                    arr_c = iterable_temp
+
                 elem_v = stmt.var_name
                 idx_c = self._temp_var("idx")
 
@@ -986,6 +998,8 @@ class Codegen:
                 self.loop_scope_depths.pop()
                 self.indent_level -= 1
                 self._emit("}")
+                if iterable_is_owned:
+                    self._pop_and_emit_cleanup()
 
         elif isinstance(stmt, SelectStmt):
             self._gen_select(stmt, current_fn_fallible, current_fn_optional, opt_ret_kind)
