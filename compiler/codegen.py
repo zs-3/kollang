@@ -2555,9 +2555,7 @@ class Codegen:
                     c_name, return_key = method_info
                     call_args = [expr.object] + list(expr.args)
                     if m == "index_of":
-                        return self._gen_owned_call(c_name, call_args, return_key)[:-1] if False else self._gen_owned_call(
-                            c_name, call_args, return_key
-                        )
+                        call_args.append(IntLit(value=0, location=expr.location))
                     return self._gen_owned_call(c_name, call_args, return_key)
 
             obj = self._gen_expr(expr.object)
