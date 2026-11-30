@@ -188,6 +188,25 @@ end
         self.assertIn("_kol_clone_array_list_Node", code)
         self.assertIn("_kol_drop_array_list_Node", code)
 
+    def test_fresh_string_arguments_are_dropped_after_call_and_elif_stays_nested(self):
+        code = self.compile_source("""fn has_text(value: str) -> bool
+    return value.len() > 0
+end
+
+fn main()
+    if has_text("first branch has a fresh long string")
+        print("yes")
+    elif has_text("second branch has a fresh long string")
+        print("no")
+    else
+        print("empty")
+    end
+end
+""")
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 2)
+        self.assertIn("if (_kol_call_result_", code)
+        self.assertIn("} else {\\n        KolStr _kol_call_arg_", code)
+
 
 if __name__ == "__main__":
     unittest.main()
