@@ -283,5 +283,17 @@ end
         self.assertIn("kol_str_clone((self->value))", code)
         self.assertIn("_kol_drop_Box(&(_kol_struct_Box", code)
 
+
+    def test_extern_calls_drop_fresh_owned_arguments(self):
+        code = self.compile_source("""extern fn kol_quote(value: str) -> str from "kol_runtime"
+
+fn main()
+    let quoted = kol_quote("a fresh long extern argument")
+    print(quoted)
+end
+""")
+        self.assertIn("kol_quote(_kol_call_arg_", code)
+        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+
 if __name__ == "__main__":
     unittest.main()
