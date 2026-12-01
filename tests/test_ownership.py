@@ -1381,5 +1381,16 @@ end
         self.assertNotIn("kol_str_clone(_kol_value)", code)
 
 
+    def test_string_append_cannot_read_moved_from_target(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    mut value = "original owned string"
+    let moved = value
+    value = value + " appended suffix"
+    print(moved)
+end
+""")
+
+
 if __name__ == "__main__":
     unittest.main()
