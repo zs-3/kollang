@@ -128,6 +128,16 @@ class OwnershipPlannerTests(unittest.TestCase):
         self.assertEqual(planner.concurrency_tier("SafeRecord"), ConcurrencyTier.MOVED)
         self.assertEqual(planner.concurrency_tier("channel_str"), ConcurrencyTier.SHARED)
 
+
+    def test_optional_string_field_uses_owned_layout(self):
+        holder = TypeDecl(name="OptionalHolder", fields=[
+            StructField(name="value", type_annot=TypeAnnotation(name="str", is_optional=True))
+        ])
+        shape = OwnershipPlanner([holder]).layout(ann("OptionalHolder"))
+        self.assertTrue(shape.owns_resources)
+        self.assertEqual(shape.fields[0].layout.kind, "optional")
+        self.assertEqual(shape.fields[0].layout.c_type, "KolOptStr")
+
     def test_unknown_types_are_explicitly_opaque(self):
         shape = OwnershipPlanner().layout(ann("ForeignThing"))
         self.assertEqual(shape.kind, "opaque")
@@ -1085,6 +1095,40 @@ end
         self.assertIn("kol_opt_str_drop(&_kol_opt_", code)
         self.assertIn("KolStr _kol_extracted", code)
         self.assertIn("KolStr _kol_fallback", code)
+
+
+
+
+    def test_optional_string_fields_parameters_and_returns_use_clone_drop_glue(self):
+        code = self.compile_source("""type OptionalHolder
+    value: str?
+end
+
+fn echo_optional(value: str?) -> str?
+    return value
+end
+
+fn maybe_label(found: bool) -> str?
+    if found
+        return "a long string stored in an optional field"
+    end
+    return none
+end
+
+fn main()
+    let original: str? = maybe_label(true)
+    let holder = OptionalHolder(value: original)
+    let copied = holder
+    let returned = echo_optional(copied.value)
+    let output = returned or "a long optional fallback"
+    print(output)
+end
+""")
+        self.assertIn("KolOptStr value;", code)
+        self.assertIn("kol_opt_str_clone(value.value)", code)
+        self.assertIn("kol_opt_str_drop(&value->value)", code)
+        self.assertIn("KolOptStr _kol_value", code)
+        self.assertIn("kol_opt_str_clone(_kol_value)", code)
 
 
 
