@@ -14,7 +14,7 @@ from typing import Iterable, List, Optional, Set
 
 from compiler.ast_nodes import (
     ASTNode, Ident, VarDecl, Assignment, ReturnStmt, IfStmt, ForStmt,
-    WhileStmt, LoopStmt, BreakStmt, ContinueStmt, MatchStmt, SelectStmt,
+    WhileStmt, LoopStmt, BreakStmt, ContinueStmt, MatchStmt, SelectStmt, CallExpr,
     MultiAssignStmt, DeferStmt, ArenaStmt, TestBlock, WhenStmt,
     FunctionDecl, TypeDecl, EnumDecl, LambdaExpr,
 )
