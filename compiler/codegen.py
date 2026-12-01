@@ -2700,29 +2700,43 @@ class Codegen:
         if isinstance(expr, StrInterp):
             fmt_parts = []
             args = []
+            owned_string_temps = []
             for part in expr.parts:
                 if isinstance(part, str):
                     fmt_parts.append(self._c_escape(part).replace('%', '%%'))
+                    continue
+
+                sub_expr = self._gen_expr(part)
+                t = self._infer_expr_type(part)
+                if t == "str":
+                    # String interpolation borrows the C string only during
+                    # kol_str_format. A fresh expression is materialized once,
+                    # then its owned KolStr is dropped after formatting.
+                    if not self._is_borrowed_expr(part):
+                        temp = self._temp_var("interp_str")
+                        self._emit(f"KolStr {temp} = {sub_expr};")
+                        owned_string_temps.append(temp)
+                        sub_expr = temp
+                    fmt_parts.append("%s")
+                    args.append(f"kol_str_cstr_tmp({sub_expr})")
+                elif t == "float":
+                    fmt_parts.append("%g")
+                    args.append(f"({sub_expr})")
+                elif t == "bool":
+                    fmt_parts.append("%s")
+                    args.append(f"(({sub_expr}) ? \"true\" : \"false\")")
                 else:
-                    sub_expr = self._gen_expr(part)
-                    t = self._infer_expr_type(part)
-                    if t == "str":
-                        fmt_parts.append("%s")
-                        args.append(f"kol_str_cstr_tmp({sub_expr})")
-                    elif t == "float":
-                        fmt_parts.append("%g")
-                        args.append(f"({sub_expr})")
-                    elif t == "bool":
-                        fmt_parts.append("%s")
-                        args.append(f"(({sub_expr}) ? \"true\" : \"false\")")
-                    else:
-                        fmt_parts.append("%lld")
-                        args.append(f"(long long)({sub_expr})")
+                    fmt_parts.append("%lld")
+                    args.append(f"(long long)({sub_expr})")
 
             fmt_str = "".join(fmt_parts)
             arg_str = ", ".join(args)
             if arg_str:
-                return f'kol_str_format("{fmt_str}", {arg_str})'
+                result = self._temp_var("interp_result")
+                self._emit(f'KolStr {result} = kol_str_format("{fmt_str}", {arg_str});')
+                for temp in reversed(owned_string_temps):
+                    self._emit(f"kol_str_drop({temp});")
+                return result
             return f'kol_str_create("{fmt_str}")'
 
         if isinstance(expr, BinOp):
