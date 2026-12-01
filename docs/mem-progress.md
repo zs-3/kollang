@@ -2,50 +2,61 @@
 
 ## Goal
 
-Replace implicit ARC for ordinary values with compile-time ownership, deterministic typed clone/drop glue, safe moves, explicit shared-object lifetime, arena regions, and checked concurrency transfers. This document tracks what is present on `main` and what still blocks a launch-level claim.
+Replace implicit ARC for ordinary values with compile-time ownership, deterministic typed clone/drop glue, safe moves, explicit shared-object lifetime, arena regions, and checked concurrency transfers.
 
 ## Repository / branch
 
 - Repository: `zs-3/kollang`; development branch: `main`.
 - `mem-phase0` is retained as the recovery/reference branch.
-- The GitHub repository's configured default branch may still need to be switched to `main` in Settings; creating `main` did not change that setting.
+- The GitHub repository's default branch setting may still need to be switched to `main` in Settings; creating `main` did not change that setting.
 
 ## Implemented on main
 
 ### Compile-time ownership and value semantics
-- Recursive ownership layouts for primitives, strings, shared handles, weak handles, lists, structs, enums, optional/fallible values, and recursive aggregates.
-- Typed recursive clone/drop helpers: structs drop resource fields in reverse order; enum glue handles the active payload; lists use typed element callbacks.
+- Recursive ownership layouts cover primitives, strings, shared handles, weak handles, lists, maps, structs, enums, optional strings, fallible values, and recursive aggregates.
+- Typed clone/drop glue handles struct fields, active enum payloads, typed list elements, owned string-key maps, weak handles, and optional-string payloads.
 - Ordinary strings are deep/value-owned (`kol_str_clone` / `kol_str_drop`), not string-level ARC.
-- Owned expression temporaries, call arguments, method receivers, discarded results, iterable temporaries, and aggregate/container stores have cleanup or transfer lowering.
-- Backwards liveness identifies final reads. Codegen moves on proven final uses and zeroes moved-from locals; still-live values clone. Branch joins are conservative and loop reads are not destructive move candidates.
-- Ownership planner models `Owned`, `Borrowed`, `Shared`, and `Trivial` atoms and selects copy/clone/move/transfer actions.
+- Last-use liveness moves proven-final local reads, zeros moved-from locals, and clones values that remain live. Branch joins are conservative; repeated loop reads are not destructive move candidates.
+- Cleanup is generated for owned call/method arguments, temporary receivers, interpolation values, pipe arguments, discarded results, deferred-call results, list iterables, map keys, and owned comparison operands.
+- Owned map values clone/drop recursively. Duplicate map-key insertion consumes and releases the incoming duplicate key. Map values can be cloned, moved, nested in lists/structs, and returned fallibly.
+- Optional-string values can be stored in fields/locals/parameters, cloned when borrowed, transferred when owned, and unwrapped with lazy fallback evaluation.
+- Fallible results support scalar, string, list, map, pointer/shared-handle, and arbitrary typed aggregate payloads. Aggregate values use a typed byte box so their C representation and nested ownership are preserved.
+- Fallible calls must be explicitly consumed by `or` or `?`, or propagated by returning the result. Task functions returning fallible results are currently rejected until task result/error ownership is specified end-to-end.
 
 ### Shared objects and weak references
 - Runtime `KolObj` uses signed 64-bit strong counts: positive live counts, negative frozen/immortal state, and zero triggers typed destruction.
-- Shared runtime handles use retain/release; freeze marks an immortal shared value.
+- Shared runtime handles use retain/release; freeze marks an immortal shared value. Frozen objects are registered in a process-lifetime root so leak detection recognizes their intentional lifetime.
 - Weak references maintain independent weak bookkeeping, support safe upgrade, and keep the control allocation valid until the final weak handle is released.
-- Runtime tests exercise local and threaded retain/release, weak-upgrade races, frozen objects, typed channel element destruction, and future-result cleanup.
+- Runtime tests exercise local and threaded retain/release, weak-upgrade races, frozen objects, typed channel element destruction, future-result cleanup, maps, optional strings, fallible error cleanup, and typed aggregate result boxes.
 
 ### Arenas and concurrency boundaries
 - Arena regions initialize/reclaim lexically, including cleanup on loop break/continue.
-- Codegen rejects common pointer escapes: returns, outer-scope assignment, aggregate storage, deferred/escaping calls, and channel sends.
+- Codegen rejects common pointer escapes: returns, outer-scope assignment, aggregate storage, deferred/escaping calls, and channel sends. This remains a syntax/name-taint analysis rather than a full pointer-provenance proof.
 - Task/channel sendability recursively rejects raw pointers and opaque/non-sendable aggregate layouts; ownership is moved at final-use boundaries or cloned when still live.
 - Channel queues have typed element drop callbacks; task arguments/results and future cleanup have ownership-aware lowering.
 
 ## Current validation
 
-- Latest observed `main` head: `38ae52265b71e8248ab465ae73773d9c47c28deb`.
-- Latest observed GitHub Actions run: [46580129307](https://github.com/zs-3/kollang/actions/runs/46580129307), completed successfully. This validates the workflow at that commit.
-- The workflow includes ownership planner/codegen tests, liveness tests, and shared-runtime ownership tests, followed by the language and standard-library suites and benchmarks.
-- The historical Phase 0 sanitizer sweep is a *reporting baseline*. Its job currently uses `continue-on-error` because known legacy leaks and lifetime errors remain; a green workflow is not proof that all sanitizer targets are clean.
+At commit `f08a8edc464c53b32837ce197fc89ce9ca1962ca`, GitHub Actions run [46612867629](https://github.com/zs-3/kollang/actions/runs/46612867629) completed successfully:
 
-## Launch blockers — must be completed, not merely documented
+- Ownership planner/codegen tests, liveness tests, and shared-runtime ownership tests passed.
+- Main language suite and standard-library suite passed.
+- ARC/concurrency benchmark jobs completed.
+- AddressSanitizer: **125 clean targets**; 3 Python shebang scripts were correctly classified not applicable.
+- ThreadSanitizer: **9 clean targets**.
+- No sanitizer leak, use-after-free, double-free, or race classification appeared in that sweep.
 
-1. **Complete static ownership checker.** Track ownership state across assignments, returns, closures/defer, branch/match/select joins, and loops; diagnose invalid moved-from reads, illegal borrow escape, unsupported opaque ownership, and arena lifetime escape with source locations. Existing last-use and arena checks are partial analyses, not a complete proof.
-2. **Close value-lowering gaps.** Audit every AST expression and statement, including early returns, optional/fallible paths, recursive aggregates, aliases/self-assignment, collection mutation, and all temporary-producing operations. Add focused regressions for each path.
-3. **Arena finalizer policy.** Reject or explicitly support resource-owning values in regions; define pointer provenance/alias behavior and nested-region rules rather than relying on obvious-name taint alone.
-4. **Concurrency contract.** Finish Local/Moved/Shared enforcement for task arguments/results, channel send/receive, freeze, and mutable access. Make task-start atomic-mode setup and shared access rules race-safe.
-5. **Sanitizer closure.** Fix and rerun every confirmed ASan/TSan reproducer. Split legacy baseline reporting from a strict ownership-regression gate; the strict gate must fail on leaks, UAF, double-free, race, compile failure, or unexpected output.
-6. **Release gate.** Run full functional/std suites, strict focused sanitizers, platform builds, and AOT/eager-MIR/JIT parity (where supported). Record actual results and benchmark deltas before calling memory management launch-ready.
+After that clean run, CI was tightened in commit `0d68f8c7b4c863c10341713f87788b0d048d949f`: the full sanitizer sweep is now a mandatory workflow gate (the prior `continue-on-error` has been removed). A fresh run on the strict-gate workflow is required before treating that new workflow revision as verified.
 
-Do not mark the overhaul complete until these gates are green.
+The older counts in `bugs/mem_baseline.md` are retained as historical Phase 0 findings; they are not the latest results.
+
+## Remaining launch gates
+
+1. **Complete flow-sensitive ownership checking.** Track moved/borrowed/owned state across assignments, returns, closures/defer, branch/match/select joins, and loops. Diagnose use-after-move and illegal borrow escape at source locations. Current liveness and arena checks are useful but not a complete static proof.
+2. **Close remaining lowering edges.** Audit every AST expression and statement, including optional/fallible success/error paths, early returns, aliases/self-assignment, recursive aggregates, collection mutation, and every temporary-producing operation.
+3. **Arena lifetime contract.** Replace obvious-name taint with pointer provenance/alias analysis; define nested-region behavior and reject or explicitly support resource-owning values/finalizers in regions.
+4. **Concurrency contract.** Complete Local/Moved/Shared enforcement for spawn arguments/results, channel send/receive, freeze, and mutable access. Prove shared access synchronization and task-start multithreading initialization safe.
+5. **Backend/platform parity.** Verify AOT and eager MIR/JIT ownership behavior wherever those backends are supported; test supported OS/architectures and C compilers.
+6. **Release gate.** Keep full functional/std suites, strict ASan/TSan sweeps, focused original reproducers, platform builds, and benchmark deltas green. Do not call the overhaul launch-ready until all gates above are complete.
+
+Strong ownership cycles remain documented leaks; use weak edges to break cycles. No cycle collector is claimed.
