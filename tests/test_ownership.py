@@ -1716,5 +1716,55 @@ end
         self.assertIn("kol_str_drop(_kol_saved)", code)
 
 
+
+    def test_compile_time_diagnostic_for_read_after_move(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    let value = "this owner is transferred"
+    let saved = value
+    print(value)
+    print(saved)
+end
+""")
+
+    def test_moved_binding_can_be_reinitialized_without_releasing_old_value(self):
+        code = self.compile_source("""fn main()
+    mut value = "original value transferred away"
+    let saved = value
+    value = "fresh replacement after move"
+    print(value)
+    print(saved)
+end
+""")
+        self.assertIn("_kol_value = (KolStr){0};", code)
+        self.assertIn("_kol_value = _kol_assign_owned_", code)
+        self.assertIn("kol_str_drop(_kol_value)", code)
+
+    def test_self_assignment_after_move_is_diagnosed_before_reinitialization(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    mut value = "self assignment must not revive a moved owner"
+    let saved = value
+    value = value
+    print(saved)
+end
+""")
+
+    def test_moved_read_in_one_conditional_arm_does_not_poison_other_arm(self):
+        code = self.compile_source("""fn main()
+    let value = "one owner consumed in either mutually exclusive path"
+    if true
+        let left = value
+        print(left)
+    else
+        let right = value
+        print(right)
+    end
+end
+""")
+        self.assertEqual(code.count("_kol_value = (KolStr){0};"), 2)
+        self.assertNotIn("kol_str_clone(_kol_value)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
