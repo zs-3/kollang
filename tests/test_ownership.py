@@ -388,5 +388,60 @@ end
         self.assertNotIn("kol_str_clone(_kol_first)", code)
 
 
+    def test_last_use_moves_string_into_struct_field(self):
+        code = self.compile_source("""type Person
+    name: str
+end
+
+fn main()
+    let name = "name moved into aggregate ownership"
+    let person = Person(name: name)
+    print(person.name)
+end
+""")
+        self.assertIn("_kol_person.name = _kol_name;", code)
+        self.assertIn("_kol_name = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_name)", code)
+
+    def test_last_use_moves_string_into_list_literal(self):
+        code = self.compile_source("""fn main()
+    let value = "string transferred to list element"
+    let values: [str] = [value]
+    print(values.len())
+end
+""")
+        self.assertIn("_kol_elem_", code)
+        self.assertIn("_kol_value = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_value)", code)
+
+    def test_last_use_moves_string_into_list_push(self):
+        code = self.compile_source("""fn main()
+    mut values: [str] = []
+    let value = "string transferred by push"
+    values.push(value)
+    print(values.len())
+end
+""")
+        self.assertIn("kol_array_push(&_kol_values, &_kol_push_elem_", code)
+        self.assertIn("_kol_value = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_value)", code)
+
+    def test_last_use_moves_string_into_struct_field_assignment(self):
+        code = self.compile_source("""type Person
+    name: str
+end
+
+fn main()
+    mut person = Person(name: "old value")
+    let name = "replacement transferred into field"
+    person.name = name
+    print(person.name)
+end
+""")
+        self.assertIn("(_kol_person.name) = _kol_assign_field_", code)
+        self.assertIn("_kol_name = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_name)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
