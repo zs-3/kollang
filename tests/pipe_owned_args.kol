@@ -1,0 +1,11 @@
+fn wrap_label(value: str) -> str
+    return "[" + value + "]"
+end
+
+fn main()
+    let first = "a long string passed through a pipe"
+    let result = first |> wrap_label
+    let result2 = "another long piped string" |> wrap_label
+    print(result)
+    print(result2)
+end
