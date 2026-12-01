@@ -486,6 +486,7 @@ class Codegen:
                     if rt_name == "float": self.func_ret_types[decl.name] = "float"
                     elif rt_name == "str": self.func_ret_types[decl.name] = "str"
                     elif rt_name == "bool": self.func_ret_types[decl.name] = "bool"
+                    elif rt_name in ("list", "map"): self.func_ret_types[decl.name] = self._tkey(decl.return_type)
                     else: self.func_ret_types[decl.name] = rt_name
                 else:
                     self.func_ret_types[decl.name] = "void"
@@ -1819,7 +1820,6 @@ class Codegen:
             elif rt == "bool": ret_type = "bool"
             elif rt == "str": ret_type = "KolStr"
             elif rt == "list": ret_type = "kol_array_t"
-            elif rt == "map": ret_type = "KolMap_si"
             else: ret_type = rt
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
@@ -1953,6 +1953,8 @@ class Codegen:
                 elif pn == "float": pt = "double"
                 elif pn == "bool": pt = "bool"
                 elif pn == "str": pt = "KolStr"
+                elif pn == "map": pt = "KolMap_si"; pk = "KolMap_si"
+                elif pn == "list": pt = "kol_array_t"; pk = self._tkey(p.type_annot)
                 else: pt = pn
             self.var_types[p.name] = pk
             self.var_types[f"_kol_{p.name}"] = pk
