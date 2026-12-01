@@ -1198,6 +1198,8 @@ end
         codegen.moved_owned_vars.add("value")
         branch_read = Ident(name="value")
         codegen.last_use_expr_ids.add(id(branch_read))
+        codegen.branch_alternative_expr_ids.add(id(branch_read))
+        codegen.branch_move_entry_stack.append(set())
         self.assertEqual(codegen._gen_expr(branch_read), "_kol_value")
 
 
@@ -1387,6 +1389,21 @@ end
     mut value = "original owned string"
     let moved = value
     value = value + " appended suffix"
+    print(moved)
+end
+""")
+
+
+    def test_branch_alternative_does_not_revive_value_moved_before_branch(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    let value = "original owned value"
+    let moved = value
+    if true
+        print(value)
+    else
+        print(value)
+    end
     print(moved)
 end
 """)
