@@ -119,6 +119,21 @@ int main(void) {
     KolResult ok_result = kol_result_ok_int(7);
     assert(ok_result.ok);
     assert(!ok_result.err_msg.is_heap);
+    typedef struct BoxedText {
+        KolStr text;
+        int marker;
+    } BoxedText;
+    BoxedText boxed_source = {
+        kol_str_create("a long string inside a generic fallible result"), 42
+    };
+    KolResult boxed_result = kol_result_ok_box(&boxed_source, sizeof(boxed_source));
+    BoxedText boxed_value = {0};
+    kol_result_take_box(boxed_result, &boxed_value, sizeof(boxed_value));
+    assert(boxed_value.marker == 42);
+    assert(strcmp(kol_str_cstr(&boxed_value.text),
+                  "a long string inside a generic fallible result") == 0);
+    kol_str_drop(boxed_value.text);
+
     KolResult error_result = kol_result_err(
         kol_str_create("a long result error owned by the result wrapper")
     );
