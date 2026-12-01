@@ -3,6 +3,7 @@ import platform as _platform
 import sys as _sys
 from compiler.ast_nodes import *
 from compiler.errors import KolError
+from compiler.ownership_liveness import OwnershipLiveness
 
 C_KEYWORDS = {
     "double", "float", "int", "char", "long", "short",
@@ -56,6 +57,8 @@ class Codegen:
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
         self.loop_scope_depths: List[int] = []
+        self.last_use_expr_ids: Set[int] = set()
+        self.moved_owned_vars: Set[str] = set()
 
     def _push_scope(self):
         self.scope_stack.append([])
@@ -140,6 +143,8 @@ class Codegen:
         return depth, leaf_kind
 
     def _emit_cleanup_for(self, var_name: str, type_key: str):
+        if var_name in self.moved_owned_vars:
+            return
         # Scope entries normally contain source identifiers. Compiler-owned
         # temporaries already carry their final C name and must not be prefixed
         # with another "_kol_".
@@ -150,6 +155,29 @@ class Codegen:
     def _is_borrowed_expr(self, e: ASTNode) -> bool:
         """True when evaluating e yields a value some variable still owns."""
         return isinstance(e, (Ident, IndexExpr, FieldAccess))
+
+    def _is_last_use(self, expr: ASTNode) -> bool:
+        return isinstance(expr, Ident) and id(expr) in self.last_use_expr_ids
+
+    def _can_move_from_ident(self, expr: ASTNode, target_name: str, type_key: str) -> bool:
+        return (
+            isinstance(expr, Ident)
+            and expr.name != target_name
+            and expr.name in self.var_types
+            and self._is_local_var(expr.name)
+            and self._owns_value(type_key)
+            and self._is_last_use(expr)
+        )
+
+    def _zero_moved_source(self, source_name: str, type_key: str):
+        source_c = self._safe_c_name(source_name)
+        if self._is_handle_key(type_key):
+            zero = "NULL"
+        else:
+            c_type = self._ctype_of_key(type_key)
+            zero = f"({c_type}){{0}}"
+        self._emit(f"{source_c} = {zero};")
+        self.moved_owned_vars.add(source_name)
 
     def _proto_ret_ctype(self, decl: FunctionDecl) -> str:
         rt = "void"
@@ -1362,6 +1390,7 @@ class Codegen:
                         type_key = "list_int"
 
         self.var_types[decl.name] = type_key
+        self.moved_owned_vars.discard(decl.name)
         if self.scope_stack and not global_scope:
             self.scope_stack[-1].append((decl.name, type_key))
         safe_decl_name = self._safe_c_name(decl.name)
@@ -1404,9 +1433,12 @@ class Codegen:
                     self.list_type_hint = type_key
                 val_str = self._gen_expr(decl.value)
                 self.list_type_hint = None
-                if self._is_borrowed_expr(decl.value) and self._owns_value(type_key):
+                move_source = self._can_move_from_ident(decl.value, decl.name, type_key)
+                if self._is_borrowed_expr(decl.value) and self._owns_value(type_key) and not move_source:
                     val_str = self._value_clone_expr(val_str, type_key)
                 self._emit(f"{type_str} {safe_decl_name} = {val_str};")
+                if move_source:
+                    self._zero_moved_source(decl.value.name, type_key)
         elif type_str == "kol_array_t":
             self._emit(f"{type_str} {safe_decl_name} = {{0}};")
         else:
