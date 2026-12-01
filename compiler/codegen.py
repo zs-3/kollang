@@ -84,6 +84,10 @@ class Codegen:
     def _register_scope_binding(self, name: str):
         if self.scope_binding_names_stack:
             self.scope_binding_names_stack[-1].add(name)
+        # A newly introduced binding shadows any moved outer binding with the
+        # same spelling. Its own reads start valid; scope exit restores the
+        # outer binding's state from the snapshot.
+        self.moved_owned_vars.discard(name)
 
     def _restore_scope_bindings(self, scope_vars: List[Tuple[str, str]]):
         # moved_owned_vars is keyed by source spelling, so any local binding
