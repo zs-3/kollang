@@ -2761,6 +2761,15 @@ class Codegen:
 
         if isinstance(expr, Ident):
             if expr.name in self.var_types:
+                type_key = self.var_types[expr.name]
+                if (expr.name in self.moved_owned_vars
+                        and self._owns_value(type_key)
+                        and not self._is_last_use(expr)):
+                    raise KolError(
+                        f"use of moved value '{expr.name}'",
+                        expr.location,
+                        hint="assign a new value before using this binding again",
+                    )
                 return self._safe_c_name(expr.name)
             return expr.name
 
