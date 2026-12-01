@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <ctype.h>
 #include <math.h>
@@ -671,6 +672,7 @@ typedef struct KolArenaBlock {
     struct KolArenaBlock* next;
     size_t capacity;
     size_t used;
+    max_align_t _alignment;
     char data[];
 } KolArenaBlock;
 
@@ -692,14 +694,21 @@ static inline void kol_arena_init(KolArena* arena, size_t default_capacity) {
 }
 
 static inline void* kol_arena_alloc(KolArena* arena, size_t size) {
-    size = (size + 7) & ~7;
-    if (!arena->head || (arena->head->used + size > arena->head->capacity)) {
+    const size_t alignment = _Alignof(max_align_t);
+    if (size == 0) size = 1;
+    if (size > SIZE_MAX - (alignment - 1))
+        kol_rt_panic("arena allocation size overflow");
+    size = (size + alignment - 1) & ~(alignment - 1);
+
+    if (!arena || kol_current_arena != arena)
+        kol_rt_panic("allocation requires the active arena");
+    if (!arena->head || arena->head->used > arena->head->capacity ||
+        size > arena->head->capacity - arena->head->used) {
         size_t cap = size > arena->default_capacity ? size : arena->default_capacity;
+        if (cap > SIZE_MAX - sizeof(KolArenaBlock))
+            kol_rt_panic("arena block size overflow");
         KolArenaBlock* block = (KolArenaBlock*)malloc(sizeof(KolArenaBlock) + cap);
-        if (!block) {
-            fprintf(stderr, "Out of memory in kol_arena_alloc\n");
-            exit(1);
-        }
+        if (!block) kol_rt_panic("out of memory in kol_arena_alloc");
         block->capacity = cap;
         block->used = 0;
         block->next = arena->head;
