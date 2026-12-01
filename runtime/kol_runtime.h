@@ -674,14 +674,21 @@ typedef struct KolArenaBlock {
     char data[];
 } KolArenaBlock;
 
-typedef struct {
+typedef struct KolArena {
     KolArenaBlock* head;
     size_t default_capacity;
+    struct KolArena* parent;
 } KolArena;
+
+/* Arena selection is thread-local: task-local arenas never redirect another
+ * worker's ordinary allocations. Nested arenas restore their parent on exit. */
+static _Thread_local KolArena* kol_current_arena = NULL;
 
 static inline void kol_arena_init(KolArena* arena, size_t default_capacity) {
     arena->head = NULL;
     arena->default_capacity = default_capacity > 0 ? default_capacity : 4096;
+    arena->parent = kol_current_arena;
+    kol_current_arena = arena;
 }
 
 static inline void* kol_arena_alloc(KolArena* arena, size_t size) {
@@ -703,7 +710,28 @@ static inline void* kol_arena_alloc(KolArena* arena, size_t size) {
     return ptr;
 }
 
+static inline bool kol_arena_contains(const KolArena* arena, const void* ptr) {
+    if (!arena || !ptr) return false;
+    uintptr_t address = (uintptr_t)ptr;
+    for (const KolArenaBlock* block = arena->head; block; block = block->next) {
+        uintptr_t begin = (uintptr_t)block->data;
+        uintptr_t end = begin + block->used;
+        if (address >= begin && address < end) return true;
+    }
+    return false;
+}
+
+static inline bool kol_active_arena_contains(const void* ptr) {
+    for (KolArena* arena = kol_current_arena; arena; arena = arena->parent) {
+        if (kol_arena_contains(arena, ptr)) return true;
+    }
+    return false;
+}
+
 static inline void kol_arena_free(KolArena* arena) {
+    if (kol_current_arena != arena)
+        kol_rt_panic("arenas must be closed in last-in, first-out order");
+    kol_current_arena = arena->parent;
     KolArenaBlock* curr = arena->head;
     while (curr) {
         KolArenaBlock* next = curr->next;
@@ -1090,9 +1118,18 @@ static inline int64_t kol_map_si_get(KolMap_si* m, KolStr key) {
  * SYSTEM MEMORY HELPERS
  * ============================================================================ */
 
-static inline void* kol_mem_alloc(size_t n) { return malloc(n); }
-static inline void kol_mem_free(void* p) { free(p); }
-static inline void* kol_mem_realloc(void* p, size_t n) { return realloc(p, n); }
+static inline void* kol_mem_alloc(size_t n) {
+    return kol_current_arena ? kol_arena_alloc(kol_current_arena, n) : malloc(n);
+}
+static inline void kol_mem_free(void* p) {
+    /* Individual free is intentionally a no-op for region-owned allocations. */
+    if (!kol_active_arena_contains(p)) free(p);
+}
+static inline void* kol_mem_realloc(void* p, size_t n) {
+    if (kol_active_arena_contains(p))
+        kol_rt_panic("realloc is not supported for arena-owned memory");
+    return realloc(p, n);
+}
 static inline void kol_mem_set(void* p, int v, size_t n) { memset(p, v, n); }
 static inline void kol_mem_copy(void* d, const void* s, size_t n) { memcpy(d, s, n); }
 
