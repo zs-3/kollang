@@ -1223,7 +1223,6 @@ class Codegen:
                     self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
                 self.loop_scope_depths.pop()
-            self.loop_arena_depths.pop()
                 self.loop_arena_depths.pop()
                 self.indent_level -= 1
                 self._emit("}")
@@ -1242,6 +1241,7 @@ class Codegen:
                 self._emit(f"{elem_ct} {tmp};")
                 self._emit(f"if (!kol_channel_recv({ch_v}, &{tmp})) break;")
                 self.loop_scope_depths.append(len(self.scope_stack))
+                self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
                 if stmt.index_var:
                     self.var_types[stmt.index_var] = "int"
@@ -1258,6 +1258,7 @@ class Codegen:
                     self._gen_statement(s_, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
                 self.loop_scope_depths.pop()
+                self.loop_arena_depths.pop()
                 self.indent_level -= 1
                 self._emit("}")
             else:
@@ -1312,6 +1313,7 @@ class Codegen:
                 self._emit(f"for (size_t {idx_c} = 0; {idx_c} < {arr_c}.len; {idx_c}++) {{")
                 self.indent_level += 1
                 self.loop_scope_depths.append(len(self.scope_stack))
+                self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
                 if stmt.index_var:
                     self.var_types[stmt.index_var] = "int"
@@ -1327,6 +1329,7 @@ class Codegen:
                     self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
                 self.loop_scope_depths.pop()
+                self.loop_arena_depths.pop()
                 self.indent_level -= 1
                 self._emit("}")
                 if iterable_is_owned:
@@ -1349,6 +1352,7 @@ class Codegen:
                 self._gen_statement(s, current_fn_fallible)
             self._pop_and_emit_cleanup()
             self.loop_scope_depths.pop()
+            self.loop_arena_depths.pop()
             self.indent_level -= 1
             self._emit("}")
 
@@ -1356,11 +1360,13 @@ class Codegen:
             self._emit("while (1) {")
             self.indent_level += 1
             self.loop_scope_depths.append(len(self.scope_stack))
+            self.loop_arena_depths.append(len(self.active_arena_vars))
             self._push_scope()
             for s in stmt.body:
                 self._gen_statement(s, current_fn_fallible)
             self._pop_and_emit_cleanup()
             self.loop_scope_depths.pop()
+            self.loop_arena_depths.pop()
             self.indent_level -= 1
             self._emit("}")
 
