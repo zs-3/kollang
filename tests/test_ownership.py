@@ -138,8 +138,10 @@ end
     print(second)
 end
 """)
-        self.assertIn("kol_str_clone(_kol_first)", code)
+        self.assertIn("_kol_second = _kol_first;", code)
+        self.assertIn("_kol_first = (KolStr){0};", code)
         self.assertIn("kol_str_drop(_kol_second)", code)
+        self.assertNotIn("kol_str_clone(_kol_first)", code)
         self.assertNotIn("kol_arc_", code)
 
     def test_script_entrypoint_drops_top_level_owned_values(self):
@@ -147,7 +149,10 @@ end
 let values = [name]
 print(values.len())
 """)
-        self.assertIn("kol_str_drop(_kol_name)", code)
+        # The final read transfers the string into the list; the moved-from
+        # local is zeroed and does not receive a second drop.
+        self.assertIn("_kol_name = (KolStr){0};", code)
+        self.assertNotIn("kol_str_drop(_kol_name)", code)
         self.assertIn("_kol_drop_array_list_str(&(_kol_values))", code)
         self.assertLess(code.index("_kol_drop_array_list_str(&(_kol_values))"), code.rindex("return 0;"))
 
