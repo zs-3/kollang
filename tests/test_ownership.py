@@ -1682,5 +1682,24 @@ end
         self.assertGreaterEqual(code.count("_kol_value = (KolStr){0};"), 2)
 
 
+    def test_enum_match_payload_binding_restores_shadowed_outer_type(self):
+        code = self.compile_source("""enum Payload
+    Value(body: int)
+end
+
+fn main()
+    let body = "outer string must remain visible"
+    let message = Value(body: 37)
+    match message
+        Value(body) -> print(body)
+        _ -> print(0)
+    end
+    print(body)
+end
+""")
+        self.assertIn("kol_print_int(_kol_body)", code)
+        self.assertIn("kol_print_str(_kol_body)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
