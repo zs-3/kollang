@@ -558,7 +558,7 @@ fn main()
 end
 """)
         self.assertIn("_KolTaskArgs_inspect", code)
-        self.assertIn("kol_str_clone(_kol_payload)", code)
+        self.assertIn("kol_str_clone(_kol_fut_1_a->a0)", code)
         self.assertNotIn("_kol_payload = (KolStr){0};", code)
 
     def test_task_result_has_future_destructor_and_await_clones_result(self):
@@ -575,7 +575,7 @@ fn main()
 end
 """)
         self.assertIn("_kol_dtor_echo", code)
-        self.assertIn("kol_str_drop(*(KolStr*)r);", code)
+        self.assertIn("kol_str_drop((*(KolStr*)r));", code)
         self.assertIn("kol_str_clone(", code)
         self.assertGreaterEqual(code.count("kol_future_wait("), 2)
 
