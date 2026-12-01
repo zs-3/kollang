@@ -2921,28 +2921,38 @@ class Codegen:
             return f"({self._gen_expr(expr.expr)} || {self._gen_expr(expr.default_val)})"
 
         if isinstance(expr, OrExpr):
-            e_str = self._gen_expr(expr.expr)
-            opt_var = self._temp_var("opt")
-
-            is_opt = False
-            opt_c_type = "KolOptInt"
+            left_key = self._infer_expr_type(expr.expr)
+            ret_t = ""
             if isinstance(expr.expr, CallExpr) and isinstance(expr.expr.callee, Ident):
-                fn_n = expr.expr.callee.name
-                ret_t = self.func_ret_types.get(fn_n, "")
-                if ret_t in ["KolOptStr", "KolOptInt", "KolOptFloat"] or ret_t.endswith("?"):
-                    is_opt = True
-                    if "str" in ret_t.lower() or "KolOptStr" in ret_t: opt_c_type = "KolOptStr"
-                    elif "float" in ret_t.lower() or "KolOptFloat" in ret_t: opt_c_type = "KolOptFloat"
+                ret_t = self.func_ret_types.get(expr.expr.callee.name, "")
+            optional_key = left_key if left_key in ("KolOptStr", "KolOptInt", "KolOptFloat") else ret_t
+            is_opt = optional_key in ("KolOptStr", "KolOptInt", "KolOptFloat")
 
+            e_str = self._gen_expr(expr.expr)
             if is_opt:
-                self._emit(f"{opt_c_type} {opt_var} = {e_str};")
-                result_key = self._infer_expr_type(expr.expr)
+                opt_var = self._temp_var("opt")
+                opt_c_type = optional_key
+                result_key = {
+                    "KolOptStr": "str",
+                    "KolOptInt": "int",
+                    "KolOptFloat": "float",
+                }[opt_c_type]
                 result_type = self._ctype_of_key(result_key)
                 result_value = self._temp_var("or_value")
+                left_borrowed = self._is_borrowed_expr(expr.expr)
+                self._emit(f"{opt_c_type} {opt_var} = {e_str};")
                 self._emit(f"{result_type} {result_value} = {{0}};")
                 self._emit(f"if ({opt_var}.has_value) {{")
                 self.indent_level += 1
-                self._emit(f"{result_value} = {opt_var}.value;")
+                if opt_c_type == "KolOptStr" and left_borrowed:
+                    self._emit(f"{result_value} = kol_str_clone({opt_var}.value);")
+                else:
+                    self._emit(f"{result_value} = {opt_var}.value;")
+                    if opt_c_type == "KolOptStr":
+                        # Transfer the contained KolStr out of the temporary
+                        # option before dropping the option wrapper.
+                        self._emit(f"{opt_var}.has_value = false;")
+                        self._emit(f"{opt_var}.value = (KolStr){{0}};")
                 self.indent_level -= 1
                 self._emit("} else {")
                 self.indent_level += 1
@@ -2952,34 +2962,40 @@ class Codegen:
                 self._emit(f"{result_value} = {fallback};")
                 self.indent_level -= 1
                 self._emit("}")
+                if opt_c_type == "KolOptStr" and not left_borrowed:
+                    self._emit(f"kol_opt_str_drop(&{opt_var});")
                 return result_value
-            else:
-                res_var = self._temp_var("res")
-                self._emit(f"KolResult {res_var} = {e_str};")
-                result_key = self._infer_expr_type(expr.expr)
-                if result_key in ("KolOptStr", "KolOptInt", "KolOptFloat"):
-                    result_key = {"KolOptStr": "str", "KolOptInt": "int", "KolOptFloat": "float"}[result_key]
-                if not result_key or result_key == "any":
-                    result_key = self._infer_expr_type(expr.default_val)
-                result_type = self._ctype_of_key(result_key)
-                result_value = self._temp_var("or_value")
-                self._emit(f"{result_type} {result_value} = {{0}};")
-                self._emit(f"if ({res_var}.ok) {{")
-                self.indent_level += 1
-                self._emit(f"{result_value} = {self._result_unwrap(res_var, expr.expr)};")
-                self.indent_level -= 1
-                self._emit("} else {")
-                self.indent_level += 1
-                # The fallback consumes the error result. Drop its owned message
-                # before evaluating the fallback expression.
-                self._emit(f"kol_result_drop_error(&{res_var});")
-                fallback = self._gen_expr(expr.default_val)
-                if self._owns_value(result_key) and self._is_borrowed_expr(expr.default_val):
-                    fallback = self._value_clone_expr(fallback, result_key)
-                self._emit(f"{result_value} = {fallback};")
-                self.indent_level -= 1
-                self._emit("}")
-                return result_value
+
+            res_var = self._temp_var("res")
+            self._emit(f"KolResult {res_var} = {e_str};")
+            result_key = left_key
+            if result_key in ("KolOptStr", "KolOptInt", "KolOptFloat"):
+                result_key = {
+                    "KolOptStr": "str",
+                    "KolOptInt": "int",
+                    "KolOptFloat": "float",
+                }[result_key]
+            if not result_key or result_key == "any":
+                result_key = self._infer_expr_type(expr.default_val)
+            result_type = self._ctype_of_key(result_key)
+            result_value = self._temp_var("or_value")
+            self._emit(f"{result_type} {result_value} = {{0}};")
+            self._emit(f"if ({res_var}.ok) {{")
+            self.indent_level += 1
+            self._emit(f"{result_value} = {self._result_unwrap(res_var, expr.expr)};")
+            self.indent_level -= 1
+            self._emit("} else {")
+            self.indent_level += 1
+            # The fallback consumes the error result. Drop its owned message
+            # before evaluating the fallback expression.
+            self._emit(f"kol_result_drop_error(&{res_var});")
+            fallback = self._gen_expr(expr.default_val)
+            if self._owns_value(result_key) and self._is_borrowed_expr(expr.default_val):
+                fallback = self._value_clone_expr(fallback, result_key)
+            self._emit(f"{result_value} = {fallback};")
+            self.indent_level -= 1
+            self._emit("}")
+            return result_value
 
         if isinstance(expr, FieldAccess):
             if isinstance(expr.target, Ident):
