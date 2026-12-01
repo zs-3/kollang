@@ -801,13 +801,20 @@ class Codegen:
 
     @staticmethod
     def _is_mem_call(node, methods: Set[str]) -> bool:
-        return (
-            isinstance(node, CallExpr)
-            and isinstance(node.callee, FieldAccess)
-            and isinstance(node.callee.target, Ident)
-            and node.callee.target.name == "mem"
-            and node.callee.field_name in methods
-        )
+        if isinstance(node, CallExpr):
+            return (
+                isinstance(node.callee, FieldAccess)
+                and isinstance(node.callee.target, Ident)
+                and node.callee.target.name == "mem"
+                and node.callee.field_name in methods
+            )
+        if isinstance(node, MethodCallExpr):
+            return (
+                isinstance(node.object, Ident)
+                and node.object.name == "mem"
+                and node.method_name in methods
+            )
+        return False
 
     @classmethod
     def _arena_expr_has_allocation(cls, node) -> bool:
@@ -822,7 +829,7 @@ class Codegen:
             if not self._arena_expr_uses(expr, tainted):
                 return
             for child in self._walk_ast_nodes(expr):
-                if isinstance(child, CallExpr):
+                if isinstance(child, (CallExpr, MethodCallExpr)):
                     if self._is_mem_call(child, {"free", "set", "copy"}):
                         continue
                     raise KolError(
