@@ -1660,7 +1660,7 @@ end
 """)
         self.assertIn("kol_str_clone(_kol_value)", code)
         self.assertNotIn("_kol_value = (KolStr){0};", code)
-        self.assertIn("kol_str_print(_kol_value)", code)
+        self.assertIn("kol_print_str(_kol_value)", code)
 
 
 if __name__ == "__main__":
