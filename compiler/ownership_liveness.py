@@ -1,0 +1,159 @@
+"""Conservative backwards liveness for compile-time ownership decisions.
+
+The analysis is intentionally independent of C code generation. It identifies
+local identifier reads that are the final reachable read in a function/block.
+Codegen may use these facts to transfer an owned value instead of cloning it.
+Control-flow joins are conservative: a value remains live if any successor
+needs it. Reads inside loops are not marked as movable last uses because the
+same source expression can execute repeatedly.
+"""
+from __future__ import annotations
+
+from dataclasses import fields, is_dataclass
+from typing import Iterable, List, Set
+
+from compiler.ast_nodes import (
+    ASTNode, Ident, VarDecl, Assignment, ReturnStmt, IfStmt, ForStmt,
+    WhileStmt, LoopStmt, BreakStmt, ContinueStmt, MatchStmt, SelectStmt,
+    MultiAssignStmt, DeferStmt, ArenaStmt, TestBlock, WhenStmt,
+)
+
+
+class OwnershipLiveness:
+    def __init__(self):
+        self.last_uses: Set[int] = set()
+
+    def analyze(self, body: Iterable[ASTNode], initially_live: Iterable[str] = ()) -> Set[int]:
+        """Return ids of Ident AST nodes whose read is their final use."""
+        self.last_uses.clear()
+        self._block(list(body), set(initially_live), in_loop=False)
+        return set(self.last_uses)
+
+    @staticmethod
+    def _expr_children(node: ASTNode) -> List[ASTNode]:
+        result: List[ASTNode] = []
+        if not is_dataclass(node):
+            return result
+        for field in fields(node):
+            if field.name == "location":
+                continue
+            value = getattr(node, field.name)
+            if isinstance(value, ASTNode):
+                result.append(value)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    if isinstance(item, ASTNode):
+                        result.append(item)
+                    elif isinstance(item, tuple):
+                        result.extend(part for part in item if isinstance(part, ASTNode))
+        return result
+
+    def _expr(self, node: ASTNode | None, live: Set[str], in_loop: bool) -> Set[str]:
+        if node is None:
+            return live
+        if isinstance(node, Ident):
+            if not in_loop and node.name not in live:
+                self.last_uses.add(id(node))
+            live.add(node.name)
+            return live
+        children = self._expr_children(node)
+        for child in reversed(children):
+            live = self._expr(child, live, in_loop)
+        return live
+
+    def _block(self, statements: List[ASTNode], live_out: Set[str], in_loop: bool) -> Set[str]:
+        live = set(live_out)
+        for stmt in reversed(statements):
+            live = self._stmt(stmt, live, in_loop)
+        return live
+
+    def _stmt(self, stmt: ASTNode, live_out: Set[str], in_loop: bool) -> Set[str]:
+        live = set(live_out)
+        if isinstance(stmt, VarDecl):
+            live.discard(stmt.name)
+            return self._expr(stmt.value, live, in_loop)
+
+        if isinstance(stmt, Assignment):
+            if isinstance(stmt.target, Ident) and stmt.op == "=":
+                live.discard(stmt.target.name)
+                live = self._expr(stmt.value, live, in_loop)
+                return live
+            live = self._expr(stmt.value, live, in_loop)
+            return self._expr(stmt.target, live, in_loop)
+
+        if isinstance(stmt, ReturnStmt):
+            # A return terminates this path; all expression reads are last on
+            # this path. Other paths are handled by their own branch analysis.
+            return self._expr(stmt.value, set(), in_loop)
+
+        if isinstance(stmt, IfStmt):
+            branches = [stmt.then_branch]
+            branches.extend(body for _condition, body in stmt.elif_branches)
+            if stmt.else_branch is not None:
+                branches.append(stmt.else_branch)
+            else:
+                branches.append([])
+            branch_live = set()
+            for branch in branches:
+                branch_live |= self._block(branch, live, in_loop)
+            live = branch_live
+            for condition, _body in reversed(stmt.elif_branches):
+                live = self._expr(condition, live, in_loop)
+            return self._expr(stmt.condition, live, in_loop)
+
+        if isinstance(stmt, (WhileStmt, LoopStmt, ForStmt)):
+            body = stmt.body
+            # Conservative loop fixed point: values used after the loop or in
+            # its condition/iterable remain live across every iteration.
+            loop_live = set(live)
+            if isinstance(stmt, WhileStmt):
+                loop_live |= self._expr(stmt.condition, set(), True)
+            elif isinstance(stmt, ForStmt):
+                loop_live |= self._expr(stmt.iterable, set(), True)
+                if stmt.index_var:
+                    loop_live.discard(stmt.index_var)
+                loop_live.discard(stmt.var_name)
+            for _ in range(8):
+                next_live = self._block(body, loop_live, in_loop=True) | live
+                if next_live == loop_live:
+                    break
+                loop_live = next_live
+            if isinstance(stmt, WhileStmt):
+                return self._expr(stmt.condition, loop_live, True)
+            if isinstance(stmt, ForStmt):
+                return self._expr(stmt.iterable, loop_live, True)
+            return loop_live
+
+        if isinstance(stmt, MatchStmt):
+            branch_live = set()
+            for arm in stmt.arms:
+                branch_live |= self._stmt(arm.body, live, in_loop)
+                branch_live = self._expr(arm.guard, branch_live, in_loop)
+            return self._expr(stmt.expr, branch_live, in_loop)
+
+        if isinstance(stmt, SelectStmt):
+            branch_live = set()
+            for arm in stmt.arms:
+                branch_live |= self._block(arm.body, live, in_loop)
+                branch_live = self._expr(arm.value, branch_live, in_loop)
+                branch_live = self._expr(arm.channel, branch_live, in_loop)
+            return branch_live
+
+        if isinstance(stmt, MultiAssignStmt):
+            live.difference_update(stmt.names)
+            return self._expr(stmt.value, live, in_loop)
+
+        if isinstance(stmt, (DeferStmt, ArenaStmt, TestBlock, WhenStmt)):
+            if isinstance(stmt, DeferStmt):
+                return self._expr(stmt.call, live, in_loop)
+            if isinstance(stmt, (ArenaStmt, TestBlock)):
+                return self._block(stmt.body, live, in_loop)
+            branch_live = self._block(stmt.then_branch, live, in_loop)
+            if stmt.else_branch is not None:
+                branch_live |= self._block(stmt.else_branch, live, in_loop)
+            return self._expr(stmt.condition, branch_live, in_loop)
+
+        if isinstance(stmt, (BreakStmt, ContinueStmt)):
+            return live
+
+        return self._expr(stmt, live, in_loop)
