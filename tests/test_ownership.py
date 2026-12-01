@@ -545,6 +545,40 @@ end
         self.assertNotIn("kol_str_clone(_kol_payload)", code)
 
 
+    def test_spawn_clones_owned_argument_when_local_is_still_live(self):
+        code = self.compile_source("""task fn inspect(value: str)
+    print(value)
+end
+
+fn main()
+    let payload = "retained local task argument"
+    let future = spawn inspect(payload)
+    print(payload)
+    await future
+end
+""")
+        self.assertIn("_KolTaskArgs_inspect", code)
+        self.assertIn("kol_str_clone(_kol_payload)", code)
+        self.assertNotIn("_kol_payload = (KolStr){0};", code)
+
+    def test_task_result_has_future_destructor_and_await_clones_result(self):
+        code = self.compile_source("""task fn echo(value: str) -> str
+    return value
+end
+
+fn main()
+    let future = spawn echo("future owns the first result")
+    let first = await future
+    let second = await future
+    print(first)
+    print(second)
+end
+""")
+        self.assertIn("_kol_dtor_echo", code)
+        self.assertIn("kol_str_drop(*(KolStr*)r);", code)
+        self.assertIn("kol_str_clone(", code)
+        self.assertGreaterEqual(code.count("kol_future_wait("), 2)
+
     def test_implicit_return_clones_borrowed_parameter_and_drops_locals(self):
         code = self.compile_source("""fn duplicate(value: str) -> str
     let scratch = "temporary local must be dropped"
