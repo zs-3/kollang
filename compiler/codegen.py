@@ -1416,9 +1416,12 @@ class Codegen:
                         self.list_type_hint = field_key
                     val_c = self._gen_expr(arg_expr)
                     self.list_type_hint = None
-                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                    move_source = self._can_move_from_ident(arg_expr, decl.name, field_key)
+                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key) and not move_source:
                         val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
+                    if move_source:
+                        self._zero_moved_source(arg_expr.name, field_key)
             elif isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, Ident) and decl.value.callee.name in self.struct_fields:
                 struct_name = decl.value.callee.name
                 self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
@@ -2442,10 +2445,13 @@ class Codegen:
                 elem_c = self._gen_expr(elem)
                 self.list_type_hint = None
                 tmp_elem = self._temp_var("elem")
-                if self._is_borrowed_expr(elem) and self._owns_value(elem_type_key):
+                move_source = self._can_move_from_ident(elem, arr_var, elem_type_key)
+                if self._is_borrowed_expr(elem) and self._owns_value(elem_type_key) and not move_source:
                     elem_c = self._value_clone_expr(elem_c, elem_type_key)
                 self._emit(f"{elem_type_c} {tmp_elem} = {elem_c};")
                 self._emit(f"kol_array_push(&{arr_var}, &{tmp_elem});")
+                if move_source:
+                    self._zero_moved_source(elem.name, elem_type_key)
             return arr_var
 
         if isinstance(expr, MapExpr):
@@ -2509,9 +2515,12 @@ class Codegen:
                             self.list_type_hint = field_key
                         val_c = self._gen_expr(arg_expr)
                         self.list_type_hint = None
-                        if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                        move_source = self._can_move_from_ident(arg_expr, init_var, field_key)
+                        if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key) and not move_source:
                             val_c = self._value_clone_expr(val_c, field_key)
                         self._emit(f"{init_var}.{arg_name} = {val_c};")
+                        if move_source:
+                            self._zero_moved_source(arg_expr.name, field_key)
                     return init_var
 
             if isinstance(expr.callee, Ident):
@@ -2713,10 +2722,15 @@ class Codegen:
                     elem_key = obj_t[5:] if obj_t.startswith("list_") else "int"
                     elem_t = self._ctype_of_key(elem_key)
                     value_c = self._gen_expr(expr.args[0])
-                    if self._is_borrowed_expr(expr.args[0]) and self._owns_value(elem_key):
+                    move_source = self._can_move_from_ident(expr.args[0], obj, elem_key)
+                    if self._is_borrowed_expr(expr.args[0]) and self._owns_value(elem_key) and not move_source:
                         value_c = self._value_clone_expr(value_c, elem_key)
                     self._emit(f"{elem_t} {tmp_v} = {value_c};")
                     result = f"kol_array_push(&{obj}, &{tmp_v})"
+                    if move_source:
+                        self._emit(f"{result};")
+                        self._zero_moved_source(expr.args[0].name, elem_key)
+                        return self._finish_owned_receiver("", obj, obj_t, "void", expr.object)
                     return self._finish_owned_receiver(result, obj, obj_t, "void", expr.object)
 
             if obj_t in self.struct_fields or (obj_t in self.type_impl_methods and expr.method_name in self.type_impl_methods[obj_t]):
