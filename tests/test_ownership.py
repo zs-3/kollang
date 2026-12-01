@@ -983,5 +983,21 @@ end
 
 
 
+
+    def test_deferred_call_drops_owned_discarded_result(self):
+        code = self.compile_source("""fn make_deferred_text() -> str
+    return "a long owned value from a deferred call"
+end
+
+fn main()
+    defer make_deferred_text()
+    print("scope cleanup")
+end
+""")
+        self.assertIn("KolStr _kol_defer_result_", code)
+        self.assertIn("kol_str_drop(_kol_defer_result_", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
