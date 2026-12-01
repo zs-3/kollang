@@ -1,5 +1,11 @@
 name: Kol Phase 0 gates
 
+# A push supersedes earlier validation for the same branch; keep CI focused on
+# the newest ownership/compiler state instead of running every intermediate commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, mem-phase0]
