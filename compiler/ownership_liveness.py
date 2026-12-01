@@ -85,7 +85,7 @@ class OwnershipLiveness:
 
         if not branch_last_names:
             return branch_live
-        guaranteed_names = set.intersection(*branch_last_names)
+        guaranteed_names = set.intersection(*(set(names) for names in branch_last_names))
         all_branch_ids = set().union(*branch_last_ids)
         self.last_uses.difference_update(all_branch_ids)
         for branch, ids, names in zip(branches, branch_last_ids, branch_last_names):
