@@ -257,18 +257,33 @@ class OwnershipLiveness:
             # Conservative loop fixed point: values used after the loop or in
             # its condition/iterable remain live across every iteration.
             loop_live = set(live)
+            loop_binders: Set[str] = set()
             if isinstance(stmt, WhileStmt):
                 loop_live |= self._expr(stmt.condition, set(), True)
             elif isinstance(stmt, ForStmt):
-                loop_live |= self._expr(stmt.iterable, set(), True)
+                iterable_live = self._expr(stmt.iterable, set(), True)
+                if stmt.step is not None:
+                    iterable_live |= self._expr(stmt.step, set(), True)
+                loop_binders.add(stmt.var_name)
                 if stmt.index_var:
-                    loop_live.discard(stmt.index_var)
-                loop_live.discard(stmt.var_name)
+                    loop_binders.add(stmt.index_var)
+                # The iterable is evaluated in the outer scope. If its name
+                # equals the loop binder, retain that outer binding even though
+                # reads inside the body refer to the iteration-local binding.
+                preserved_binders = (set(live) | iterable_live) & loop_binders
+                loop_live = (set(live) | iterable_live)
+                body_seed = loop_live - loop_binders
+            else:
+                preserved_binders = set()
+                body_seed = loop_live
             for _ in range(8):
-                next_live = self._block(body, loop_live, in_loop=True) | live
+                next_live = self._block(body, body_seed, in_loop=True)
+                next_live.difference_update(loop_binders)
+                next_live |= body_seed | preserved_binders
                 if next_live == loop_live:
                     break
                 loop_live = next_live
+                body_seed = loop_live - loop_binders
             if isinstance(stmt, WhileStmt):
                 return self._expr(stmt.condition, loop_live, True)
             if isinstance(stmt, ForStmt):
