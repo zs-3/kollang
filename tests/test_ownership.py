@@ -907,5 +907,42 @@ end
         self.assertIn("kol_str_drop(_kol_scratch)", code)
 
 
+
+    def test_fallible_or_drops_error_and_evaluates_fallback_only_on_error(self):
+        code = self.compile_source("""fn parse_label(value: str) -> str!
+    if value.len() == 0
+        fail "a long owned parse error that must be released"
+    end
+    return value
+end
+
+fn main()
+    let fallback = parse_label("") or "a long fallback string"
+    let success = parse_label("a long successful result") or "unused fallback"
+    assert_true(fallback == "a long fallback string", "fallback value")
+    assert_true(success == "a long successful result", "success value")
+end
+""")
+        self.assertIn("kol_result_drop_error(&_kol_res_", code)
+        self.assertIn("if (_kol_res_", code)
+        self.assertIn("_kol_or_value_", code)
+
+    def test_comparison_releases_fresh_string_call_results_once(self):
+        code = self.compile_source("""fn make_label() -> str
+    return "a long string returned only for comparison"
+end
+
+fn main()
+    assert_true(make_label() == "a long string returned only for comparison", "owned comparison")
+end
+""")
+        self.assertIn("KolStr _kol_compare_left_", code)
+        self.assertIn("KolStr _kol_compare_right_", code)
+        self.assertIn("kol_str_drop(_kol_compare_left_", code)
+        self.assertIn("kol_str_drop(_kol_compare_right_", code)
+        self.assertNotIn("kol_str_drop(_kol_fn_make_label()", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
