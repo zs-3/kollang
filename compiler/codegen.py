@@ -2083,6 +2083,7 @@ class Codegen:
             register_initialized_local()
         else:
             self._emit(f"{type_str} {safe_decl_name};")
+            register_initialized_local()
 
     def _gen_function_decl(self, decl: FunctionDecl):
         is_main = (decl.name == "main")
