@@ -109,6 +109,13 @@ class Codegen:
         if ta is None:
             return "int"
         n = ta.name
+        if ta.is_fallible:
+            raise KolError("fallible types are only valid as function return types", ta.location)
+        if ta.is_optional:
+            optional_keys = {"str": "KolOptStr", "int": "KolOptInt", "float": "KolOptFloat"}
+            if n not in optional_keys:
+                raise KolError(f"optional values of type '{n}' are not supported", ta.location)
+            return optional_keys[n]
         if n in ("channel", "future"):
             inner = self._tkey(ta.generic_args[0]) if ta.generic_args else "int"
             return f"{n}_{inner}"
@@ -252,7 +259,9 @@ class Codegen:
         pt = "int64_t"
         if p.type_annot:
             n = p.type_annot.name
-            if n in self.HANDLE_NAMES: pt = self._ctype_of_key(self._tkey(p.type_annot))
+            if p.type_annot.is_optional:
+                pt = self._ctype_of_key(self._tkey(p.type_annot))
+            elif n in self.HANDLE_NAMES: pt = self._ctype_of_key(self._tkey(p.type_annot))
             elif n == "str": pt = "KolStr"
             elif n == "float": pt = "double"
             elif n == "bool": pt = "bool"
@@ -1407,6 +1416,7 @@ class Codegen:
                 ret_type_c = "int64_t"
                 t_inf = self._infer_expr_type(stmt.value)
                 if t_inf == "str": ret_type_c = "KolStr"
+                elif t_inf in ("KolOptStr", "KolOptInt", "KolOptFloat"): ret_type_c = self._ctype_of_key(t_inf)
                 elif t_inf == "float": ret_type_c = "double"
                 elif t_inf == "bool": ret_type_c = "bool"
                 elif t_inf.startswith("list") or t_inf == "kol_array_t": ret_type_c = "kol_array_t"
@@ -1430,10 +1440,18 @@ class Codegen:
                     elif t_inf == "bool": self._emit("return kol_result_ok_bool(_kol_ret_val);")
                     else: self._emit("return kol_result_ok_int(_kol_ret_val);")
                 elif current_fn_optional:
+                    expected_optional_key = {
+                        "str": "KolOptStr",
+                        "float": "KolOptFloat",
+                        "int": "KolOptInt",
+                    }.get(opt_ret_kind, "KolOptInt")
                     if isinstance(stmt.value, NoneLit):
                         if opt_ret_kind == "str": self._emit("return kol_opt_str_none();")
                         elif opt_ret_kind == "float": self._emit("return kol_opt_float_none();")
                         else: self._emit("return kol_opt_int_none();")
+                    elif t_inf == expected_optional_key:
+                        # The expression already owns a complete optional wrapper.
+                        self._emit("return _kol_ret_val;")
                     else:
                         if opt_ret_kind == "str": self._emit("return kol_opt_str_some(_kol_ret_val);")
                         elif opt_ret_kind == "float": self._emit("return kol_opt_float_some(_kol_ret_val);")
@@ -1610,7 +1628,10 @@ class Codegen:
         if decl.type_annot:
             tname = decl.type_annot.name
             type_key = tname
-            if tname == "ptr": type_str = "void*"
+            if decl.type_annot.is_optional:
+                type_key = self._tkey(decl.type_annot)
+                type_str = self._ctype_of_key(type_key)
+            elif tname == "ptr": type_str = "void*"
             elif tname in self.HANDLE_NAMES:
                 type_key = self._tkey(decl.type_annot)
                 type_str = self._ctype_of_key(type_key)
@@ -1842,7 +1863,10 @@ class Codegen:
             if p.type_annot:
                 pn = p.type_annot.name
                 pk = pn
-                if pn in self.HANDLE_NAMES:
+                if p.type_annot.is_optional:
+                    pk = self._tkey(p.type_annot)
+                    pt = self._ctype_of_key(pk)
+                elif pn in self.HANDLE_NAMES:
                     pk = self._tkey(p.type_annot)
                     pt = self._ctype_of_key(pk)
                 elif pn == "int": pt = "int64_t"
@@ -1953,7 +1977,10 @@ class Codegen:
             if p.type_annot:
                 pn = p.type_annot.name
                 pk = pn
-                if pn in self.HANDLE_NAMES:
+                if p.type_annot.is_optional:
+                    pk = self._tkey(p.type_annot)
+                    pt = self._ctype_of_key(pk)
+                elif pn in self.HANDLE_NAMES:
                     pk = self._tkey(p.type_annot)
                     pt = self._ctype_of_key(pk)
                 elif pn == "int": pt = "int64_t"
