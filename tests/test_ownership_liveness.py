@@ -221,5 +221,21 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertNotIn(id(outer_read), analysis.branch_alternative_uses)
 
 
+    def test_for_binder_same_as_iterable_preserves_outer_collection_owner(self):
+        iterable_read = Ident(name="items")
+        iteration_read = Ident(name="items")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="items", value=ListExpr(elements=[IntLit(value=1), IntLit(value=2)])),
+            VarDecl(name="saved", value=iterable_read),
+            ForStmt(
+                var_name="items",
+                iterable=Ident(name="items"),
+                body=[CallExpr(callee=Ident(name="use"), args=[iteration_read])],
+            ),
+        ])
+        self.assertNotIn(id(iterable_read), result)
+        self.assertNotIn(id(iteration_read), result)
+
+
 if __name__ == "__main__":
     unittest.main()
