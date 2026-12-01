@@ -16,6 +16,7 @@ from compiler.ast_nodes import (
     ASTNode, Ident, VarDecl, Assignment, ReturnStmt, IfStmt, ForStmt,
     WhileStmt, LoopStmt, BreakStmt, ContinueStmt, MatchStmt, SelectStmt,
     MultiAssignStmt, DeferStmt, ArenaStmt, TestBlock, WhenStmt,
+    FunctionDecl, TypeDecl, EnumDecl, LambdaExpr,
 )
 
 
@@ -75,6 +76,55 @@ class OwnershipLiveness:
             names.update(cls._ident_names(child))
         return names
 
+    @classmethod
+    def _declared_names(cls, nodes: Iterable[ASTNode]) -> Set[str]:
+        """Collect bindings introduced inside a branch, excluding nested callables.
+
+        A declaration in a child scope must not kill an outer binding with the
+        same spelling in backwards liveness. We conservatively include bindings
+        from nested control-flow arms, loop variables, patterns and destructuring.
+        """
+        declared: Set[str] = set()
+
+        def pattern_names(node):
+            if isinstance(node, Ident):
+                if node.name != "_":
+                    declared.add(node.name)
+                return
+            for child in cls._expr_children(node):
+                pattern_names(child)
+
+        def visit(node):
+            if not isinstance(node, ASTNode):
+                return
+            if isinstance(node, VarDecl):
+                declared.add(node.name)
+                return
+            if isinstance(node, MultiAssignStmt):
+                declared.update(node.names)
+                visit(node.value)
+                return
+            if isinstance(node, ForStmt):
+                declared.add(node.var_name)
+                if node.index_var:
+                    declared.add(node.index_var)
+            if isinstance(node, MatchStmt):
+                for arm in node.arms:
+                    pattern_names(arm.pattern)
+            if isinstance(node, SelectStmt):
+                for arm in node.arms:
+                    declared.update(arm.names)
+            # The body of a function or closure has a separate activation and
+            # cannot shadow names in the enclosing statement block.
+            if isinstance(node, (FunctionDecl, TypeDecl, EnumDecl, LambdaExpr)):
+                return
+            for child in cls._expr_children(node):
+                visit(child)
+
+        for node in nodes:
+            visit(node)
+        return declared
+
     def _analyze_branches(self, branches: List[List[ASTNode]], live: Set[str], in_loop: bool):
         """Analyze branches and allow moves only for values consumed on every path."""
         branch_live = set()
@@ -87,11 +137,24 @@ class OwnershipLiveness:
         ]
         for branch in normalized:
             before = set(self.last_uses)
-            branch_live |= self._block(branch, live, in_loop)
+            branch_result = self._block(branch, live, in_loop)
+            # Child scopes may declare an identically named local. Such a
+            # declaration does not overwrite the outer binding after the
+            # branch, so preserve it and forbid branch-local reads from being
+            # treated as moves of that outer owner.
+            shadowed_outer = self._declared_names(branch) & live
+            branch_live |= branch_result | shadowed_outer
             added = self.last_uses - before
             names = self._ident_names_for_ids(branch, added)
-            branch_last_ids.append(added)
-            branch_last_names.append(names)
+            disallowed = {node_id for node_id, name in names.items() if name in shadowed_outer}
+            if disallowed:
+                self.last_uses.difference_update(disallowed)
+            accepted_ids = added - disallowed
+            branch_last_ids.append(accepted_ids)
+            branch_last_names.append({
+                node_id: name for node_id, name in names.items()
+                if node_id in accepted_ids
+            })
 
         if not branch_last_names:
             return branch_live
