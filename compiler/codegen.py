@@ -244,6 +244,7 @@ class Codegen:
             elif n == "bool": rt = "bool"
             elif n == "int": rt = "int64_t"
             elif n == "list": rt = "kol_array_t"
+            elif n == "map": rt = "KolMap_si"
             else: rt = n
         return rt
 
@@ -257,6 +258,7 @@ class Codegen:
             elif n == "bool": pt = "bool"
             elif n == "int": pt = "int64_t"
             elif n == "list": pt = "kol_array_t"
+            elif n == "map": pt = "KolMap_si"
             else: pt = n
         return pt
 
@@ -501,7 +503,7 @@ class Codegen:
                             if rt_name == "str": self.func_ret_types[decl.name] = "KolOptStr"
                             elif rt_name == "float": self.func_ret_types[decl.name] = "KolOptFloat"
                             else: self.func_ret_types[decl.name] = "KolOptInt"
-                        elif rt_name in self.HANDLE_NAMES or rt_name == "list":
+                        elif rt_name in self.HANDLE_NAMES or rt_name in ("list", "map"):
                             self.func_ret_types[decl.name] = self._tkey(decl.return_type)
                         else:
                             self.func_ret_types[decl.name] = rt_name
@@ -686,7 +688,7 @@ class Codegen:
                             if rt_name == "str": self.func_ret_types[decl.name] = "KolOptStr"
                             elif rt_name == "float": self.func_ret_types[decl.name] = "KolOptFloat"
                             else: self.func_ret_types[decl.name] = "KolOptInt"
-                        elif rt_name in self.HANDLE_NAMES or rt_name == "list":
+                        elif rt_name in self.HANDLE_NAMES or rt_name in ("list", "map"):
                             self.func_ret_types[decl.name] = self._tkey(decl.return_type)
                         else:
                             self.func_ret_types[decl.name] = rt_name
@@ -1407,6 +1409,7 @@ class Codegen:
                 elif t_inf == "float": ret_type_c = "double"
                 elif t_inf == "bool": ret_type_c = "bool"
                 elif t_inf.startswith("list") or t_inf == "kol_array_t": ret_type_c = "kol_array_t"
+                elif t_inf in ("KolMap_si", "map"): ret_type_c = "KolMap_si"
                 elif self._is_handle_key(t_inf) or self._is_weak_key(t_inf): ret_type_c = self._ctype_of_key(t_inf)
                 elif t_inf == "ptr": ret_type_c = "void*"
                 elif t_inf in self.struct_fields or t_inf in self.enum_defs: ret_type_c = t_inf
@@ -1616,6 +1619,9 @@ class Codegen:
             elif tname == "list":
                 type_str = "kol_array_t"
                 type_key = self._tkey(decl.type_annot)
+            elif tname == "map":
+                type_key = "KolMap_si"
+                type_str = "KolMap_si"
             else: type_str = tname
         elif decl.value:
             t_inf = self._infer_expr_type(decl.value)
@@ -1714,6 +1720,7 @@ class Codegen:
                         elif first_t == "float": type_key = "list_float"
                         elif first_t == "bool": type_key = "list_bool"
                         elif first_t.startswith("list_"): type_key = f"list_{first_t}"
+                        elif first_t in ("KolMap_si", "map"): type_key = "list_KolMap_si"
                         elif first_t in self.struct_fields or first_t in self.enum_defs: type_key = f"list_{first_t}"
                         else: type_key = "list_int"
                     else:
@@ -1806,12 +1813,13 @@ class Codegen:
                 if rt == "str": ret_type = "KolOptStr"
                 elif rt == "float": ret_type = "KolOptFloat"
                 else: ret_type = "KolOptInt"
-            elif rt in self.HANDLE_NAMES: ret_type = self._ctype_of_key(self._tkey(decl.return_type))
+            elif rt in self.HANDLE_NAMES or rt == "map": ret_type = self._ctype_of_key(self._tkey(decl.return_type))
             elif rt == "int": ret_type = "int64_t"
             elif rt == "float": ret_type = "double"
             elif rt == "bool": ret_type = "bool"
             elif rt == "str": ret_type = "KolStr"
             elif rt == "list": ret_type = "kol_array_t"
+            elif rt == "map": ret_type = "KolMap_si"
             else: ret_type = rt
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
@@ -1839,6 +1847,9 @@ class Codegen:
                 elif pn == "list":
                     pt = "kol_array_t"
                     pk = self._tkey(p.type_annot)
+                elif pn == "map":
+                    pt = "KolMap_si"
+                    pk = "KolMap_si"
                 elif pn in self.struct_fields or pn in self.enum_defs: pt = pn
             self.var_types[p.name] = pk
             p_safe = self._safe_c_name(p.name)
@@ -1908,7 +1919,7 @@ class Codegen:
         ret_type = "void"
         if decl.return_type:
             rt = decl.return_type.name
-            if rt in self.HANDLE_NAMES:
+            if rt in self.HANDLE_NAMES or rt == "map":
                 ret_type = self._ctype_of_key(self._tkey(decl.return_type))
             elif rt == "int": ret_type = "int64_t"
             elif rt == "float": ret_type = "double"
@@ -3377,6 +3388,7 @@ class Codegen:
             if first_t == "float": return "list_float"
             if first_t == "bool": return "list_bool"
             if first_t.startswith("list_"): return f"list_{first_t}"
+            if first_t in ("KolMap_si", "map"): return "list_KolMap_si"
             if first_t in self.struct_fields or first_t in self.enum_defs: return f"list_{first_t}"
             return "list_int"
         if isinstance(expr, IndexExpr):
