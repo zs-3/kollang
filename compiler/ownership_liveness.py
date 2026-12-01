@@ -258,8 +258,11 @@ class OwnershipLiveness:
             # its condition/iterable remain live across every iteration.
             loop_live = set(live)
             loop_binders: Set[str] = set()
+            preserved_binders: Set[str] = set()
+            body_seed = set(loop_live)
             if isinstance(stmt, WhileStmt):
                 loop_live |= self._expr(stmt.condition, set(), True)
+                body_seed = set(loop_live)
             elif isinstance(stmt, ForStmt):
                 iterable_live = self._expr(stmt.iterable, set(), True)
                 if stmt.step is not None:
@@ -273,9 +276,6 @@ class OwnershipLiveness:
                 preserved_binders = (set(live) | iterable_live) & loop_binders
                 loop_live = (set(live) | iterable_live)
                 body_seed = loop_live - loop_binders
-            else:
-                preserved_binders = set()
-                body_seed = loop_live
             for _ in range(8):
                 next_live = self._block(body, body_seed, in_loop=True)
                 next_live.difference_update(loop_binders)
