@@ -2,7 +2,7 @@ import unittest
 
 from compiler.ast_nodes import (
     Ident, VarDecl, Assignment, ReturnStmt, IfStmt, WhileStmt, BinOp,
-    IntLit, StrLit, CallExpr, TypeAnnotation,
+    IntLit, StrLit, CallExpr, TypeAnnotation, MatchStmt, MatchArm,
 )
 from compiler.ownership_liveness import OwnershipLiveness
 
@@ -64,6 +64,21 @@ class OwnershipLivenessTests(unittest.TestCase):
         ])
         self.assertIn(id(then_read), result)
         self.assertIn(id(else_read), result)
+
+    def test_match_arm_single_node_bodies_support_branch_complete_moves(self):
+        first = Ident(name="value")
+        second = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            MatchStmt(
+                expr=Ident(name="tag"),
+                arms=[
+                    MatchArm(pattern=IntLit(value=0), body=ReturnStmt(value=first)),
+                    MatchArm(pattern=IntLit(value=1), body=ReturnStmt(value=second)),
+                ],
+            ),
+        ])
+        self.assertIn(id(first), result)
+        self.assertIn(id(second), result)
 
     def test_loop_reads_are_not_marked_as_move_candidates(self):
         read = Ident(name="value")
