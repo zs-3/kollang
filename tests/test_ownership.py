@@ -349,5 +349,44 @@ end
         self.assertIn("kol_array_t _kol_for_iterable_", code)
         self.assertIn("_kol_drop_array_list_str(&(_kol_for_iterable_", code)
 
+    def test_last_local_read_moves_owned_string_without_clone(self):
+        code = self.compile_source("""fn main()
+    let first = "owned heap string for transfer"
+    let second = first
+    print(second)
+end
+""")
+        self.assertIn("_kol_second = _kol_first;", code)
+        self.assertIn("_kol_first = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_first)", code)
+        # The moved-from local must not be dropped at scope exit.
+        self.assertNotIn("kol_str_drop(_kol_first)", code)
+
+    def test_branch_join_prevents_early_move(self):
+        code = self.compile_source("""fn main()
+    let first = "value needed after branch"
+    if true
+        let branch_copy = first
+        print(branch_copy)
+    end
+    print(first)
+end
+""")
+        self.assertIn("kol_str_clone(_kol_first)", code)
+        self.assertNotIn("_kol_first = (KolStr){0};", code)
+
+    def test_last_local_read_moves_on_assignment(self):
+        code = self.compile_source("""fn main()
+    mut first = "value moved to assignment target"
+    mut second = "old destination value"
+    second = first
+    print(second)
+end
+""")
+        self.assertIn("_kol_second = _kol_assign_owned_", code)
+        self.assertIn("_kol_first = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_first)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
