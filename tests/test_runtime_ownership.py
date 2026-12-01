@@ -202,13 +202,13 @@ int main(void) {
     assert(kol_obj_freeze(frozen));
     assert(kol_obj_is_frozen(frozen));
     assert(frozen->obj.refs < 0);
+    assert(kol_frozen_objects == &frozen->obj);
     kol_obj_retain(frozen);
     kol_obj_release(frozen);
     assert(frozen->obj.refs == -1);
     assert(kol_weak_upgrade(frozen_weak) == frozen);
     kol_weak_drop(&frozen_weak);
-    /* Test-only reclamation: production frozen objects remain immortal. */
-    free(frozen);
+    /* The process registry intentionally roots frozen objects for life. */
 
     /* Typed channel buffers drop queued owning handles, but receive transfers
        the buffered owner to the receiver without an extra retain/release. */
