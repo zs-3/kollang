@@ -1927,20 +1927,26 @@ class Codegen:
         # Evaluate the arguments first: they may emit statements of their own.
         arg_vals = []
         for i, p in enumerate(decl.params):
+            key = keys[i]
             if i < len(call.args):
-                arg_vals.append((self._gen_expr(call.args[i]), self._is_borrowed_expr(call.args[i])))
+                arg_node = call.args[i]
+                value = self._gen_expr(arg_node)
+                move_source = self._can_move_from_ident(arg_node, f"task_arg_{i}", key)
+                arg_vals.append((value, self._is_borrowed_expr(arg_node) and not move_source, arg_node if move_source else None))
             elif p.default_val is not None:
-                arg_vals.append((self._gen_expr(p.default_val), False))
+                arg_vals.append((self._gen_expr(p.default_val), False, None))
             else:
                 raise KolError(f"task '{name}' is missing argument '{p.name}'", expr.location)
 
         f = self._temp_var("fut")
         self._emit(f"KolFuture* {f} = kol_future_new(_kol_run_{name}, sizeof(_KolTaskArgs_{name}), {res_size}, {self._result_dtor(name, ret_key)});")
         self._emit(f"_KolTaskArgs_{name}* {f}_a = (_KolTaskArgs_{name}*){f}->args;")
-        for i, ((val, borrowed), k) in enumerate(zip(arg_vals, keys)):
+        for i, ((val, borrowed, moved_node), k) in enumerate(zip(arg_vals, keys)):
             self._emit(f"{f}_a->a{i} = {val};")
             for line in self._acquire_lines(f"{f}_a->a{i}", k, borrowed):
                 self._emit(line)
+            if moved_node is not None:
+                self._zero_moved_source(moved_node.name, k)
         self._emit(f"kol_future_submit({f});")
         return f
 
