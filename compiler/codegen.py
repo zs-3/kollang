@@ -32,6 +32,7 @@ class Codegen:
         self.func_ret_types: Dict[str, str] = {}
         self.fallible_fns: set = set()
         self.cur_fn_fallible: bool = False
+        self.current_fallible_return_key: Optional[str] = None
         self.list_type_hint: Optional[str] = None
         self.struct_fields: Dict[str, List[tuple]] = {}
         self.struct_field_keys: Dict[str, List[Tuple[str, str]]] = {}
@@ -1386,7 +1387,7 @@ class Codegen:
             self.indent_level -= 1
             self._emit("}")
             for s in stmt.body:
-                self._gen_statement(s, current_fn_fallible)
+                self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
             self._pop_and_emit_cleanup()
             self.loop_scope_depths.pop()
             self.loop_arena_depths.pop()
@@ -1412,7 +1413,15 @@ class Codegen:
             if (stmt.value and current_fn_fallible and isinstance(stmt.value, CallExpr)
                     and isinstance(stmt.value.callee, Ident)
                     and stmt.value.callee.name in self.fallible_fns):
-                # Forward the whole KolResult without unwrapping it.
+                # Forwarding keeps the result envelope intact, but the payload
+                # type must still match the enclosing function's contract.
+                actual_key = self.func_ret_types.get(stmt.value.callee.name, "any")
+                expected_key = self.current_fallible_return_key or "any"
+                if actual_key != expected_key:
+                    raise KolError(
+                        f"cannot forward fallible result of type '{actual_key}' from function returning '{expected_key}'",
+                        stmt.location,
+                    )
                 self.fallible_result_context += 1
                 try:
                     fwd = self._gen_expr(stmt.value)
@@ -1868,7 +1877,11 @@ class Codegen:
         self.last_use_expr_ids = OwnershipLiveness().analyze(decl.body)
         self.moved_owned_vars = set()
         saved_fn_fallible = self.cur_fn_fallible
+        saved_fallible_return_key = self.current_fallible_return_key
         self.cur_fn_fallible = is_fallible
+        self.current_fallible_return_key = (
+            self._tkey(decl.return_type, allow_fallible=True) if is_fallible else None
+        )
 
         params_code = []
         for p in decl.params:
@@ -1950,6 +1963,7 @@ class Codegen:
             self._emit("return 0;")
         self.defer_stack.pop()
         self.cur_fn_fallible = saved_fn_fallible
+        self.current_fallible_return_key = saved_fallible_return_key
         self.last_use_expr_ids = saved_last_uses
         self.moved_owned_vars = saved_moved_vars
 
