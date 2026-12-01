@@ -84,6 +84,7 @@ class Codegen:
     def _register_scope_binding(self, name: str):
         if self.scope_binding_names_stack:
             self.scope_binding_names_stack[-1].add(name)
+        self.moved_owned_vars.discard(name)
         # A newly introduced binding shadows any moved outer binding with the
         # same spelling. Its own reads start valid; scope exit restores the
         # outer binding's state from the snapshot.
