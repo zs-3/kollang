@@ -184,12 +184,14 @@ class Codegen:
     def _ownership_atom(self, expr: ASTNode, type_key: str) -> OwnershipAtom:
         if not self._owns_value(type_key):
             mode = OwnershipMode.TRIVIAL
+        elif self._is_borrowed_expr(expr):
+            # Shared handles retain their runtime sharing class while the atom
+            # remains a borrow of someone else's strong owner.
+            mode = OwnershipMode.SHARED if self._is_handle_key(type_key) else OwnershipMode.BORROWED
         elif self._is_weak_key(type_key):
             mode = OwnershipMode.OWNED
         elif self._is_handle_key(type_key):
             mode = OwnershipMode.SHARED
-        elif self._is_borrowed_expr(expr):
-            mode = OwnershipMode.BORROWED
         else:
             mode = OwnershipMode.OWNED
         return OwnershipAtom(
@@ -206,7 +208,7 @@ class Codegen:
         atom = self._ownership_atom(expr, type_key)
         action = choose_store_action(
             owns_resources=self._owns_value(type_key),
-            borrowed=atom.mode == OwnershipMode.BORROWED,
+            borrowed=self._is_borrowed_expr(expr),
             local_owner=local_owner,
             last_use=atom.last_use,
         )
