@@ -856,120 +856,203 @@ class Codegen:
         return any(cls._is_mem_call(child, {"alloc", "realloc"})
                    for child in cls._walk_ast_nodes(node))
 
-    def _validate_arena_escapes(self, statements: List[ASTNode], outer_names: Set[str]):
-        """Reject obvious escapes of pointers allocated in a lexical arena."""
-        tainted: Set[str] = set()
+    @classmethod
+    def _arena_expr_aliases_region(cls, node, names: Set[str]) -> bool:
+        """Recognize direct aliases and simple pointer +/- offset expressions."""
+        if isinstance(node, Ident):
+            return node.name in names
+        if isinstance(node, BinOp) and node.op in ("+", "-"):
+            return (
+                cls._arena_expr_aliases_region(node.left, names)
+                or cls._arena_expr_aliases_region(node.right, names)
+            )
+        return False
 
-        def check_expression(expr, statement):
-            if not self._arena_expr_uses(expr, tainted):
+    def _validate_arena_escapes(self, statements: List[ASTNode], outer_names: Set[str]):
+        """Conservatively track arena-pointer aliases across control flow.
+
+        This is a source-level escape guard, not a complete pointer-provenance
+        proof. It follows direct aliases and pointer +/- integer expressions,
+        kills stale taint on safe overwrites, and joins branch/loop states by
+        retaining every pointer that may be live on an outgoing path.
+        """
+        tainted: Set[str] = set()
+        safe_mem_calls = {"alloc", "realloc", "free", "set", "copy"}
+
+        def expression_uses_region(expr, state):
+            return (
+                self._arena_expr_uses(expr, state)
+                or self._arena_expr_has_allocation(expr)
+            )
+
+        def check_expression(expr, state, statement):
+            if not self._arena_expr_uses(expr, state):
                 return
             for child in self._walk_ast_nodes(expr):
                 if isinstance(child, (CallExpr, MethodCallExpr)):
-                    if self._is_mem_call(child, {"free", "set", "copy"}):
+                    if self._is_mem_call(child, safe_mem_calls):
                         continue
                     raise KolError(
                         "arena-owned pointers cannot be passed to calls that may outlive the arena",
                         getattr(statement, "location", None),
                     )
 
-        def visit(block):
+        def merge_branches(branches, state, include_fallthrough=False):
+            initial = set(state)
+            branch_states = [visit(branch, set(initial)) for branch in branches]
+            if include_fallthrough:
+                branch_states.append(initial)
+            merged = set().union(*branch_states) if branch_states else initial
+            state.clear()
+            state.update(merged)
+
+        def visit(block, state):
             for item in block:
                 if isinstance(item, VarDecl):
                     value = item.value
-                    direct_alloc = self._is_mem_call(value, {"alloc"})
+                    direct_alloc = self._is_mem_call(value, {"alloc", "realloc"})
                     if self._arena_expr_has_allocation(value) and not direct_alloc:
                         raise KolError(
                             "assign arena allocations directly to a local pointer before using them",
                             item.location,
                         )
-                    if direct_alloc:
-                        tainted.add(item.name)
-                    elif isinstance(value, Ident) and value.name in tainted:
-                        tainted.add(item.name)
-                    elif self._arena_expr_uses(value, tainted):
-                        raise KolError("arena-owned pointers cannot be stored in aggregates", item.location)
+                    if direct_alloc or self._arena_expr_aliases_region(value, state):
+                        state.add(item.name)
+                    elif self._arena_expr_uses(value, state):
+                        raise KolError(
+                            "arena-owned pointers cannot be stored in aggregates",
+                            item.location,
+                        )
+                    else:
+                        # Reinitializing a binding with a non-region value ends
+                        # the old pointer lifetime and must clear its taint.
+                        state.discard(item.name)
 
                 elif isinstance(item, Assignment):
-                    uses_region = self._arena_expr_uses(item.value, tainted)
-                    allocates = self._is_mem_call(item.value, {"alloc"})
-                    if self._arena_expr_has_allocation(item.value) and not allocates:
-                        raise KolError("arena allocation cannot be embedded in another value", item.location)
-                    if uses_region or allocates:
-                        if not isinstance(item.target, Ident) or item.target.name in outer_names:
+                    value = item.value
+                    direct_alloc = self._is_mem_call(value, {"alloc", "realloc"})
+                    aliases_region = self._arena_expr_aliases_region(value, state)
+                    uses_region = self._arena_expr_uses(value, state)
+                    if self._arena_expr_has_allocation(value) and not direct_alloc:
+                        raise KolError(
+                            "arena allocation cannot be embedded in another value",
+                            item.location,
+                        )
+                    if isinstance(item.target, Ident):
+                        target = item.target.name
+                        if direct_alloc or aliases_region:
+                            if target in outer_names:
+                                raise KolError(
+                                    "arena-owned pointers cannot be assigned outside their arena scope",
+                                    item.location,
+                                )
+                            state.add(target)
+                        elif uses_region:
                             raise KolError(
-                                "arena-owned pointers cannot be assigned outside their arena scope",
+                                "arena-owned pointers cannot be stored in aggregates",
                                 item.location,
                             )
-                        if allocates or (isinstance(item.value, Ident) and item.value.name in tainted):
-                            tainted.add(item.target.name)
                         else:
-                            raise KolError("arena-owned pointers cannot be stored in aggregates", item.location)
+                            state.discard(target)
+                    elif direct_alloc or uses_region:
+                        raise KolError(
+                            "arena-owned pointers cannot be stored in aggregates",
+                            item.location,
+                        )
 
                 elif isinstance(item, ReturnStmt):
-                    if self._arena_expr_uses(item.value, tainted) or self._arena_expr_has_allocation(item.value):
-                        raise KolError("arena-owned pointers cannot be returned from their arena scope", item.location)
+                    if expression_uses_region(item.value, state):
+                        raise KolError(
+                            "arena-owned pointers cannot be returned from their arena scope",
+                            item.location,
+                        )
 
                 elif isinstance(item, DeferStmt):
-                    if self._arena_expr_uses(item.call, tainted):
+                    if self._arena_expr_uses(item.call, state):
                         if not self._is_mem_call(item.call, {"free", "set", "copy"}):
-                            raise KolError("deferred calls cannot capture arena-owned pointers", item.location)
-
-                elif isinstance(item, CallExpr):
-                    if self._arena_expr_uses(item, tainted):
-                        if not self._is_mem_call(item, {"free", "set", "copy"}):
                             raise KolError(
-                                "arena-owned pointers cannot be passed to escaping calls",
+                                "deferred calls cannot capture arena-owned pointers",
                                 item.location,
                             )
 
+                elif isinstance(item, CallExpr):
+                    check_expression(item, state, item)
+
                 elif isinstance(item, IfStmt):
-                    check_expression(item.condition, item)
-                    visit(item.then_branch)
+                    check_expression(item.condition, state, item)
+                    branches = [item.then_branch]
                     for condition, branch in item.elif_branches:
-                        check_expression(condition, item)
-                        visit(branch)
+                        check_expression(condition, state, item)
+                        branches.append(branch)
                     if item.else_branch is not None:
-                        visit(item.else_branch)
+                        branches.append(item.else_branch)
+                    merge_branches(
+                        branches, state, include_fallthrough=item.else_branch is None
+                    )
 
-                elif isinstance(item, ForStmt):
-                    check_expression(item.iterable, item)
-                    visit(item.body)
-
-                elif isinstance(item, WhileStmt):
-                    check_expression(item.condition, item)
-                    visit(item.body)
-
-                elif isinstance(item, LoopStmt):
-                    visit(item.body)
+                elif isinstance(item, (ForStmt, WhileStmt, LoopStmt)):
+                    if isinstance(item, ForStmt):
+                        check_expression(item.iterable, state, item)
+                    elif isinstance(item, WhileStmt):
+                        check_expression(item.condition, state, item)
+                    initial = set(state)
+                    loop_state = visit(item.body, set(initial))
+                    state.update(loop_state)
+                    # The loop may execute zero times, so incoming taint is
+                    # retained even when the body overwrites a pointer.
 
                 elif isinstance(item, MatchStmt):
-                    check_expression(item.expr, item)
+                    check_expression(item.expr, state, item)
+                    branches = []
+                    has_wildcard = False
                     for arm in item.arms:
                         if arm.guard is not None:
-                            check_expression(arm.guard, item)
-                        visit([arm.body])
+                            check_expression(arm.guard, state, item)
+                        branches.append([arm.body])
+                        if (
+                            isinstance(arm.pattern, Ident)
+                            and arm.pattern.name == "_"
+                            and arm.guard is None
+                        ):
+                            has_wildcard = True
+                    merge_branches(
+                        branches, state, include_fallthrough=not has_wildcard
+                    )
 
                 elif isinstance(item, SelectStmt):
+                    branches = []
                     for arm in item.arms:
-                        check_expression(arm.channel, item)
-                        if arm.value is not None and self._arena_expr_uses(arm.value, tainted):
-                            raise KolError("arena-owned pointers cannot be sent through channels", arm.location)
-                        visit(arm.body)
+                        check_expression(arm.channel, state, item)
+                        if arm.value is not None and self._arena_expr_uses(arm.value, state):
+                            raise KolError(
+                                "arena-owned pointers cannot be sent through channels",
+                                arm.location,
+                            )
+                        branches.append(arm.body)
+                    merge_branches(branches, state)
 
                 elif isinstance(item, (SystemBlock, RawBlock, TestBlock)):
-                    visit(item.body)
+                    visit(item.body, state)
 
                 elif isinstance(item, ArenaStmt):
-                    # The enclosing region must still inspect uses of its own
-                    # pointers inside nested regions, while the nested region
-                    # separately validates pointers allocated in its body.
-                    visit(item.body)
-                    self._validate_arena_escapes(item.body, outer_names | set(tainted))
+                    # A nested region cannot extend the lifetime of its own
+                    # allocations into the enclosing region. Analyze its body
+                    # for aliases of outer-region pointers, then discard all
+                    # taint introduced by nested-region allocations.
+                    before_nested = set(state)
+                    visit(item.body, state)
+                    state.clear()
+                    state.update(before_nested)
+                    self._validate_arena_escapes(
+                        item.body,
+                        set(self.var_types) | outer_names | before_nested,
+                    )
 
                 else:
-                    check_expression(item, item)
+                    check_expression(item, state, item)
+            return set(state)
 
-        visit(statements)
+        visit(statements, tainted)
 
     def _gen_statement(self, stmt: ASTNode, current_fn_fallible: bool = False, current_fn_optional: bool = False, opt_ret_kind: str = "int", is_return: bool = False):
         if isinstance(stmt, VarDecl):
