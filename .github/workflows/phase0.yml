@@ -25,8 +25,10 @@ jobs:
         run: |
           python3 --version
           gcc --version
-      - name: Ownership planner unit tests
-        run: python3 -m unittest discover -s tests -p 'test_ownership.py'
+      - name: Compile-time ownership analysis tests
+        run: |
+          python3 -m unittest discover -s tests -p 'test_ownership.py'
+          python3 -m unittest discover -s tests -p 'test_ownership_liveness.py'
       - name: Main suite
         run: python3 tests/run_tests.py
       - name: Standard-library suite
