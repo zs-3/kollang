@@ -128,6 +128,11 @@ class OwnershipPlanner:
             return OwnershipLayout(name, "trivial", _TRIVIAL[name], "copy", "noop")
         if name == "str":
             return OwnershipLayout(name, "string", "KolStr", "kol_str_clone", "kol_str_drop", True)
+        if name in ("map", "KolMap_si"):
+            return OwnershipLayout(
+                "map", "map", "KolMap_si",
+                "kol_map_si_clone", "kol_map_si_drop", True,
+            )
         if name in _SHARED:
             c_type = _SHARED[name]
             return OwnershipLayout(name, "shared_handle", c_type, "kol_obj_retain", "kol_obj_release", True)
@@ -197,7 +202,7 @@ class OwnershipPlanner:
         handles and weak handles have synchronized headers; value-owned
         aggregates are transferable only when every nested field is.
         """
-        if type_key in ("int", "float", "bool", "str", "void"):
+        if type_key in ("int", "float", "bool", "str", "void", "map", "KolMap_si"):
             return True
         if type_key in ("ptr", "any"):
             return False
@@ -242,6 +247,8 @@ class OwnershipPlanner:
         if annotation.name == "list":
             inner = OwnershipPlanner._annotation_key(annotation.generic_args[0]) if annotation.generic_args else "int"
             return f"list_{inner}"
+        if annotation.name == "map":
+            return "KolMap_si"
         if annotation.name in ("channel", "future", "weak"):
             inner = OwnershipPlanner._annotation_key(annotation.generic_args[0]) if annotation.generic_args else "int"
             return f"{annotation.name}_{inner}"
