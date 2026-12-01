@@ -1202,5 +1202,40 @@ end
 
 
 
+
+    def test_fallible_result_forwarding_preserves_payload_type_contract(self):
+        code = self.compile_source("""fn make_text() -> str!
+    return "a long forwarded string result"
+end
+
+fn forward_text() -> str!
+    return make_text()
+end
+
+fn main()
+    let text = forward_text() or "fallback"
+    print(text)
+end
+""")
+        self.assertIn("return _kol_fn_make_text();", code)
+        self.assertIn("kol_result_ok_str(_kol_ret_val)", code)
+
+    def test_fallible_result_forwarding_rejects_mismatched_payload_type(self):
+        with self.assertRaisesRegex(KolError, "cannot forward fallible result of type 'str'"):
+            self.compile_source("""fn make_text() -> str!
+    return "a long forwarded string result"
+end
+
+fn wrong_type() -> int!
+    return make_text()
+end
+
+fn main()
+    let ignored = wrong_type() or 0
+end
+""")
+
+
+
 if __name__ == "__main__":
     unittest.main()
