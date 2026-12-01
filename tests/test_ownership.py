@@ -582,6 +582,17 @@ end
         self.assertIn("kol_obj_release(*(KolChannel**)value)", code)
         self.assertNotIn("_kol_owner = NULL;", code)
 
+    def test_channel_iteration_drops_transferred_resource_elements(self):
+        code = self.compile_source("""fn main()
+    let queue = channel(channel(int))
+    for child in queue
+        print(child.len())
+    end
+end
+""")
+        self.assertIn("KolChannel* _kol_child = _kol_item_", code)
+        self.assertIn("kol_obj_release(_kol_child);", code)
+
     def test_channel_send_moves_last_use_of_owned_handle(self):
         code = self.compile_source("""fn main()
     let owner = channel(int)
