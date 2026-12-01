@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Executable tests for Kol's signed shared-object and weak-reference runtime."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNTIME = os.path.join(ROOT, "runtime")
+
+C_SOURCE = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include "kol_runtime.h"
+
+typedef struct TestObject {
+    KolObj obj;
+    int marker;
+} TestObject;
+
+static int destroyed = 0;
+
+static void destroy_test_object(KolObj *base) {
+    TestObject *object = (TestObject *)base;
+    object->marker = 0;
+    __atomic_add_fetch(&destroyed, 1, __ATOMIC_RELAXED);
+    /* The runtime owns the allocation until all weak handles are gone. */
+}
+
+static TestObject *new_test_object(void) {
+    TestObject *object = (TestObject *)calloc(1, sizeof(TestObject));
+    assert(object != NULL);
+    object->marker = 42;
+    kol_obj_init(&object->obj, 1, destroy_test_object);
+    return object;
+}
+
+typedef struct WorkerArgs {
+    TestObject *strong_owner;
+    KolWeak weak_owner;
+} WorkerArgs;
+
+static void *exercise_retain_and_upgrade(void *raw) {
+    WorkerArgs *args = (WorkerArgs *)raw;
+    for (int i = 0; i < 20000; ++i) {
+        kol_obj_retain(args->strong_owner);
+        kol_obj_release(args->strong_owner);
+
+        void *promoted = kol_weak_upgrade(args->weak_owner);
+        assert(promoted == args->strong_owner);
+        kol_obj_release(promoted);
+    }
+    kol_weak_drop(&args->weak_owner);
+    return NULL;
+}
+
+int main(void) {
+    /* Exercise the owner-thread non-atomic fast path first. */
+    kol_mt = 0;
+    TestObject *local = new_test_object();
+    KolWeak local_weak = kol_obj_weak(local);
+    kol_obj_release(local);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 1);
+    assert(kol_weak_upgrade(local_weak) == NULL);
+    kol_weak_drop(&local_weak);
+    assert(local_weak.ptr == NULL);
+
+    /* The threaded path must coordinate retain, weak-upgrade and final drop. */
+    kol_mt = 1;
+    TestObject *shared = new_test_object();
+    KolWeak shared_weak = kol_obj_weak(shared);
+    enum { THREADS = 6 };
+    pthread_t threads[THREADS];
+    WorkerArgs args[THREADS];
+    for (int i = 0; i < THREADS; ++i) {
+        args[i].strong_owner = shared;
+        args[i].weak_owner = kol_weak_clone(shared_weak);
+        assert(pthread_create(&threads[i], NULL, exercise_retain_and_upgrade, &args[i]) == 0);
+    }
+    for (int i = 0; i < THREADS; ++i) assert(pthread_join(threads[i], NULL) == 0);
+    assert(shared->obj.refs == 1);
+    kol_obj_release(shared);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 2);
+    assert(kol_weak_upgrade(shared_weak) == NULL);
+    kol_weak_drop(&shared_weak);
+    assert(shared_weak.ptr == NULL);
+
+    /* A frozen object is intentionally immortal and its count never changes. */
+    TestObject *frozen = new_test_object();
+    KolWeak frozen_weak = kol_obj_weak(frozen);
+    assert(kol_obj_freeze(frozen));
+    assert(kol_obj_is_frozen(frozen));
+    assert(frozen->obj.refs < 0);
+    kol_obj_retain(frozen);
+    kol_obj_release(frozen);
+    assert(frozen->obj.refs == -1);
+    assert(kol_weak_upgrade(frozen_weak) == frozen);
+    kol_weak_drop(&frozen_weak);
+    /* Test-only reclamation: production frozen objects remain immortal. */
+    free(frozen);
+
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 2);
+    return 0;
+}
+"""
+
+
+class SharedObjectRuntimeTests(unittest.TestCase):
+    def test_signed_counts_weak_upgrade_and_freeze(self):
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if not compiler:
+            self.skipTest("no C compiler available")
+        with tempfile.TemporaryDirectory() as temp:
+            source = os.path.join(temp, "weak_runtime_test.c")
+            binary = os.path.join(temp, "weak_runtime_test")
+            with open(source, "w", encoding="utf-8") as handle:
+                handle.write(C_SOURCE)
+            built = subprocess.run(
+                [compiler, "-std=c11", "-O2", "-pthread", "-I", RUNTIME,
+                 source, "-o", binary],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            result = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
