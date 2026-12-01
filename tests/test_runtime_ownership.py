@@ -119,7 +119,7 @@ class SharedObjectRuntimeTests(unittest.TestCase):
             with open(source, "w", encoding="utf-8") as handle:
                 handle.write(C_SOURCE)
             built = subprocess.run(
-                [compiler, "-std=c11", "-O2", "-pthread", "-I", RUNTIME,
+                [compiler, "-std=gnu11", "-O2", "-pthread", "-I", RUNTIME,
                  source, "-o", binary],
                 capture_output=True, text=True,
             )
