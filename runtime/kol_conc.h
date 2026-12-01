@@ -222,7 +222,6 @@ KOL_FN void kol_yield(void) { sched_yield(); }
 KOL_FN void kol_future_destroy(KolObj* o) {
     KolFuture* f = (KolFuture*)o;
     if (f->res_dtor && __atomic_load_n(&f->state, __ATOMIC_ACQUIRE) == 2) f->res_dtor(f->result);
-    free(f);
 }
 
 /* Allocates a future with `args_size` bytes of argument storage and `res_size`
@@ -234,8 +233,7 @@ KOL_FN KolFuture* kol_future_new(KolRunFn run, size_t args_size, size_t res_size
     size_t r = (res_size + 15) & ~(size_t)15;
     KolFuture* f = (KolFuture*)calloc(1, hdr + a + r + 16);
     if (!f) kol_rt_panic("out of memory creating a task");
-    f->obj.refs = 2;
-    f->obj.destroy = kol_future_destroy;
+    kol_obj_init(&f->obj, 2, kol_future_destroy);
     f->run = run;
     f->res_dtor = dtor;
     f->args = (char*)f + hdr;
@@ -427,7 +425,6 @@ KOL_FN void kol_channel_destroy(KolObj* o) {
     pthread_cond_destroy(&ch->not_empty);
     pthread_cond_destroy(&ch->not_full);
     free(ch->buf);
-    free(ch);
 }
 
 KOL_FN KolChannel* kol_channel_create(size_t elem_size, int64_t cap, int elem_kind) {
@@ -436,8 +433,7 @@ KOL_FN KolChannel* kol_channel_create(size_t elem_size, int64_t cap, int elem_ki
     if (!ch) kol_rt_panic("out of memory creating a channel");
     ch->buf = (char*)malloc(elem_size * (size_t)cap);
     if (!ch->buf) kol_rt_panic("out of memory creating a channel");
-    ch->obj.refs = 1;
-    ch->obj.destroy = kol_channel_destroy;
+    kol_obj_init(&ch->obj, 1, kol_channel_destroy);
     ch->elem_size = elem_size;
     ch->cap = (size_t)cap;
     ch->elem_kind = elem_kind;
@@ -575,14 +571,12 @@ KOL_FN void kol_mutex_destroy(KolObj* o) {
     KolMutex* m = (KolMutex*)o;
     pthread_mutex_destroy(&m->mu);
     pthread_cond_destroy(&m->cv);
-    free(m);
 }
 
 KOL_FN KolMutex* kol_mutex_create(void) {
     KolMutex* m = (KolMutex*)calloc(1, sizeof(KolMutex));
     if (!m) kol_rt_panic("out of memory creating a mutex");
-    m->obj.refs = 1;
-    m->obj.destroy = kol_mutex_destroy;
+    kol_obj_init(&m->obj, 1, kol_mutex_destroy);
     pthread_mutex_init(&m->mu, NULL);
     pthread_cond_init(&m->cv, NULL);
     return m;
@@ -619,13 +613,12 @@ typedef struct KolAtomic {
     int64_t value;
 } KolAtomic;
 
-KOL_FN void kol_atomic_destroy(KolObj* o) { free(o); }
+KOL_FN void kol_atomic_destroy(KolObj* o) { (void)o; }
 
 KOL_FN KolAtomic* kol_atomic_create(int64_t initial) {
     KolAtomic* a = (KolAtomic*)calloc(1, sizeof(KolAtomic));
     if (!a) kol_rt_panic("out of memory creating an atomic");
-    a->obj.refs = 1;
-    a->obj.destroy = kol_atomic_destroy;
+    kol_obj_init(&a->obj, 1, kol_atomic_destroy);
     a->value = initial;
     return a;
 }
