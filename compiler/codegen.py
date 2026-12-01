@@ -2170,11 +2170,16 @@ class Codegen:
             elem_c = self._ctype_of_key(elem_key)
             if m == "send":
                 need(1)
-                val_c = self._gen_expr(args[0])
+                arg = args[0]
+                move_source = self._can_move_from_ident(arg, "", elem_key)
+                val_c = self._gen_expr(arg)
+                if self._owns_value(elem_key) and self._is_borrowed_expr(arg) and not move_source:
+                    val_c = self._value_clone_expr(val_c, elem_key)
                 tmp_v = self._temp_var("send")
                 self._emit(f"{elem_c} {tmp_v} = {val_c};")
-                if elem_key == "str" and self._is_borrowed_expr(args[0]):
-                    self._emit(f"{tmp_v} = kol_str_clone({tmp_v});")
+                if move_source:
+                    self._zero_moved_source(arg.name, elem_key)
+                # Channel send transfers this owned value into the buffer.
                 self._emit(f"kol_channel_send({obj}, &{tmp_v});")
                 return ""
             if m == "receive":
@@ -2246,9 +2251,14 @@ class Codegen:
                     self._emit(f"{ct} {sid}_v{idx};")
                     self._emit(f"int {sid}_ok{idx} = 0;")
                 else:
-                    self._emit(f"{ct} {sid}_v{idx} = {self._gen_expr(arm.value)};")
-                    if elem_key == "str" and self._is_borrowed_expr(arm.value):
-                        self._emit(f"{sid}_v{idx} = kol_str_clone({sid}_v{idx});")
+                    arg = arm.value
+                    move_source = self._can_move_from_ident(arg, "", elem_key)
+                    value = self._gen_expr(arg)
+                    if self._owns_value(elem_key) and self._is_borrowed_expr(arg) and not move_source:
+                        value = self._value_clone_expr(value, elem_key)
+                    self._emit(f"{ct} {sid}_v{idx} = {value};")
+                    if move_source:
+                        self._zero_moved_source(arg.name, elem_key)
                 comm.append((idx, ct, elem_key))
             elif arm.kind == "timeout":
                 timeout_idx = idx
@@ -2288,10 +2298,14 @@ class Codegen:
         self._emit("}")
         self._emit("kol_select_leave();")
 
-        # A value prepared for a send case is owned by the select operation until sent.
+        # A value prepared for a send case is owned by the select operation
+        # until the selected channel accepts it. On any other selected arm,
+        # release the unsent value (including retained handles and aggregates).
         for idx, ct, elem_key in comm:
-            if arms[idx].kind == "send" and elem_key == "str":
-                self._emit(f"if ({sid} != {idx}) kol_str_drop({sid}_v{idx});")
+            if arms[idx].kind == "send" and self._owns_value(elem_key):
+                drops = " ".join(self._drop_owned_value(f"{sid}_v{idx}", elem_key))
+                if drops:
+                    self._emit(f"if ({sid} != {idx}) {{ {drops} }}")
 
         # Bodies are an if-chain (not a switch) so 'break'/'continue' still reach the enclosing Kol loop.
         for idx, arm in enumerate(arms):
@@ -2790,8 +2804,9 @@ class Codegen:
                 if isinstance(expr.capacity, IntLit) and expr.capacity.value < 1:
                     raise KolError("channel capacity must be at least 1", expr.location)
                 cap = self._gen_expr(expr.capacity)
-            kind = "KOL_ELEM_STR" if key == "str" else "KOL_ELEM_PLAIN"
-            return f"kol_channel_create(sizeof({ct}), {cap}, {kind})"
+            _clone_cb, drop_cb = self._ensure_element_callbacks(key)
+            drop_fn = drop_cb if drop_cb else "NULL"
+            return f"kol_channel_create_with_drop(sizeof({ct}), {cap}, KOL_ELEM_PLAIN, {drop_fn})"
 
         if isinstance(expr, MethodCallExpr):
             if self.in_system_block and isinstance(expr.object, Ident) and expr.object.name == "mem":
