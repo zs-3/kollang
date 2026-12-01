@@ -88,9 +88,9 @@ class OwnershipLiveness:
         guaranteed_names = set.intersection(*branch_last_names)
         all_branch_ids = set().union(*branch_last_ids)
         self.last_uses.difference_update(all_branch_ids)
-        for ids, names in zip(branch_last_ids, branch_last_names):
+        for branch, ids, names in zip(branches, branch_last_ids, branch_last_names):
             if names & guaranteed_names:
-                name_map = self._ident_names_for_ids(branches[branch_last_names.index(names)], ids)
+                name_map = self._ident_names_for_ids(branch, ids)
                 self.last_uses.update(node_id for node_id in ids if name_map.get(node_id) in guaranteed_names)
         return branch_live
 
