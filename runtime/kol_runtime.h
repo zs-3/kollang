@@ -59,36 +59,179 @@ static inline void kol_rt_panic(const char* message) {
 
 static int kol_mt = 0;
 
-static inline uint32_t kol_rc_inc(uint32_t* rc) {
-    if (kol_mt) return __atomic_add_fetch(rc, 1, __ATOMIC_RELAXED);
-    return ++(*rc);
-}
-static inline uint32_t kol_rc_dec(uint32_t* rc) {
-    if (kol_mt) return __atomic_sub_fetch(rc, 1, __ATOMIC_ACQ_REL);
-    return --(*rc);
-}
-static inline uint32_t kol_rc_get(uint32_t* rc) {
-    if (kol_mt) return __atomic_load_n(rc, __ATOMIC_ACQUIRE);
-    return *rc;
+static inline int64_t kol_rc_get(int64_t* rc) {
+    return kol_mt ? __atomic_load_n(rc, __ATOMIC_ACQUIRE) : *rc;
 }
 
-/* Every shared runtime object (channel, future, mutex, atomic) starts with this. */
+/* Strong references use positive counts. A negative count marks an immortal,
+ * frozen object: retain/release never modify it. Zero means destruction has
+ * started and weak handles can no longer upgrade it. */
+static inline int64_t kol_rc_inc(int64_t* rc) {
+    if (!kol_mt) {
+        if (*rc < 0) return *rc;
+        if (*rc == 0 || *rc == INT64_MAX) kol_rt_panic("invalid shared-object retain");
+        return ++(*rc);
+    }
+    int64_t current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if (current < 0) return current;
+        if (current == 0 || current == INT64_MAX) kol_rt_panic("invalid shared-object retain");
+        if (__atomic_compare_exchange_n(rc, &current, current + 1, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_ACQUIRE))
+            return current + 1;
+    }
+}
+
+static inline int64_t kol_rc_dec(int64_t* rc) {
+    if (!kol_mt) {
+        if (*rc < 0) return *rc;
+        if (*rc == 0) kol_rt_panic("shared-object reference count underflow");
+        return --(*rc);
+    }
+    int64_t current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if (current < 0) return current;
+        if (current == 0) kol_rt_panic("shared-object reference count underflow");
+        if (__atomic_compare_exchange_n(rc, &current, current - 1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return current - 1;
+    }
+}
+
+/* Every shared runtime object (channel, future, mutex, atomic) starts with
+ * this header. weak_refs includes one implicit weak reference held while the
+ * object is alive. Its allocation is reclaimed only after destruction and
+ * the final explicit weak handle has both completed. */
 typedef struct KolObj {
-    uint32_t refs;
+    int64_t refs;
+    int64_t weak_refs;
     void (*destroy)(struct KolObj*);
 } KolObj;
+
+typedef struct KolWeak {
+    KolObj* ptr;
+} KolWeak;
+
+static inline void kol_obj_init(KolObj* obj, int64_t refs,
+                                void (*destroy)(KolObj*)) {
+    obj->refs = refs;
+    obj->weak_refs = 1;
+    obj->destroy = destroy;
+}
+
+static inline int64_t kol_weak_inc(int64_t* refs) {
+    if (!kol_mt) {
+        if (*refs <= 0 || *refs == INT64_MAX) kol_rt_panic("invalid weak-reference retain");
+        return ++(*refs);
+    }
+    int64_t current = __atomic_load_n(refs, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if (current <= 0 || current == INT64_MAX) kol_rt_panic("invalid weak-reference retain");
+        if (__atomic_compare_exchange_n(refs, &current, current + 1, 0,
+                                        __ATOMIC_RELAXED, __ATOMIC_ACQUIRE))
+            return current + 1;
+    }
+}
+
+static inline int64_t kol_weak_dec(int64_t* refs) {
+    if (!kol_mt) {
+        if (*refs <= 0) kol_rt_panic("weak-reference count underflow");
+        return --(*refs);
+    }
+    int64_t current = __atomic_load_n(refs, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if (current <= 0) kol_rt_panic("weak-reference count underflow");
+        if (__atomic_compare_exchange_n(refs, &current, current - 1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return current - 1;
+    }
+}
 
 static inline void kol_obj_retain(void* p) {
     if (p) kol_rc_inc(&((KolObj*)p)->refs);
 }
+
 static inline void* kol_obj_clone(void* p) {
     kol_obj_retain(p);
     return p;
 }
+
+/* Freeze converts a live object into an immortal shared object. This operation
+ * intentionally relinquishes automatic reclamation; the negative count is
+ * never changed by subsequent retain/release calls. */
+static inline bool kol_obj_freeze(void* p) {
+    if (!p) return false;
+    int64_t* refs = &((KolObj*)p)->refs;
+    if (!kol_mt) {
+        if (*refs <= 0) return false;
+        *refs = -1;
+        return true;
+    }
+    int64_t current = __atomic_load_n(refs, __ATOMIC_ACQUIRE);
+    while (current > 0) {
+        if (__atomic_compare_exchange_n(refs, &current, -1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return true;
+    }
+    return current < 0;
+}
+
+static inline bool kol_obj_is_frozen(void* p) {
+    return p && kol_rc_get(&((KolObj*)p)->refs) < 0;
+}
+
 static inline void kol_obj_release(void* p) {
     if (!p) return;
-    KolObj* o = (KolObj*)p;
-    if (kol_rc_dec(&o->refs) == 0) o->destroy(o);
+    KolObj* obj = (KolObj*)p;
+    if (kol_rc_dec(&obj->refs) == 0) {
+        /* Destructors release children and tear down resources, but must not
+         * free the object allocation: weak handles may still point at header. */
+        if (obj->destroy) obj->destroy(obj);
+        if (kol_weak_dec(&obj->weak_refs) == 0) free(obj);
+    }
+}
+
+/* Creating/cloning a weak handle requires an existing strong or weak owner.
+ * Upgrade atomically acquires a strong reference only while refs > 0. */
+static inline KolWeak kol_obj_weak(void* p) {
+    KolWeak weak = {0};
+    if (!p) return weak;
+    KolObj* obj = (KolObj*)p;
+    if (kol_rc_get(&obj->refs) == 0) return weak;
+    kol_weak_inc(&obj->weak_refs);
+    weak.ptr = obj;
+    return weak;
+}
+
+static inline KolWeak kol_weak_clone(KolWeak weak) {
+    if (weak.ptr) kol_weak_inc(&weak.ptr->weak_refs);
+    return weak;
+}
+
+static inline void kol_weak_drop(KolWeak* weak) {
+    if (!weak || !weak->ptr) return;
+    KolObj* obj = weak->ptr;
+    weak->ptr = NULL;
+    if (kol_weak_dec(&obj->weak_refs) == 0) free(obj);
+}
+
+static inline void* kol_weak_upgrade(KolWeak weak) {
+    if (!weak.ptr) return NULL;
+    int64_t* refs = &weak.ptr->refs;
+    if (!kol_mt) {
+        if (*refs < 0) return weak.ptr;
+        if (*refs == 0 || *refs == INT64_MAX) return NULL;
+        ++(*refs);
+        return weak.ptr;
+    }
+    int64_t current = __atomic_load_n(refs, __ATOMIC_ACQUIRE);
+    while (current > 0) {
+        if (current == INT64_MAX) return NULL;
+        if (__atomic_compare_exchange_n(refs, &current, current + 1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return weak.ptr;
+    }
+    return current < 0 ? weak.ptr : NULL;
 }
 
 /* ============================================================================
