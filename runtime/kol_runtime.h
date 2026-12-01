@@ -234,6 +234,19 @@ static inline void* kol_weak_upgrade(KolWeak weak) {
     return current < 0 ? weak.ptr : NULL;
 }
 
+/* By-value wrapper for generated typed drop glue. The input is a temporary
+ * copy of a KolWeak field or local; its parent's storage is being destroyed. */
+static inline void kol_weak_drop_value(KolWeak weak) {
+    kol_weak_drop(&weak);
+}
+
+static inline bool kol_weak_is_alive(KolWeak weak) {
+    void* strong = kol_weak_upgrade(weak);
+    if (!strong) return false;
+    kol_obj_release(strong);
+    return true;
+}
+
 /* ============================================================================
  * STRINGS AND SSO (Small String Optimization)
  * ============================================================================ */
