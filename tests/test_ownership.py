@@ -1260,5 +1260,100 @@ end
         self.assertIn("kol_str_drop(_kol_value)", code)
 
 
+    def test_arena_taint_from_conditional_allocation_reaches_following_code(self):
+        with self.assertRaisesRegex(KolError, "arena-owned pointers cannot be passed to calls"):
+            self.compile_source("""fn main()
+    arena scratch
+        system
+            mut buffer: ptr = 0
+        end
+        if true
+            system
+                buffer = mem.alloc(32)
+            end
+        end
+        system
+            print(buffer)
+        end
+    end arena scratch
+end
+""")
+
+    def test_arena_taint_is_cleared_after_safe_reinitialization(self):
+        code = self.compile_source("""fn main()
+    arena scratch
+        system
+            mut buffer: ptr = mem.alloc(32)
+            buffer = 0
+            print(buffer)
+        end
+    end arena scratch
+end
+""")
+        self.assertIn("kol_arena_init", code)
+        self.assertIn("kol_arena_free", code)
+
+    def test_arena_pointer_arithmetic_preserves_region_provenance(self):
+        with self.assertRaisesRegex(KolError, "cannot be returned from their arena scope"):
+            self.compile_source("""fn leak() -> ptr
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+            let shifted = buffer + 8
+        end
+        return shifted
+    end arena scratch
+end
+
+fn main()
+    let ignored = leak()
+end
+""")
+
+    def test_arena_branch_overwrites_clear_taint_only_when_all_paths_do(self):
+        code = self.compile_source("""fn main()
+    arena scratch
+        system
+            mut buffer: ptr = mem.alloc(32)
+        end
+        if true
+            system
+                buffer = 0
+            end
+        else
+            system
+                buffer = 0
+            end
+        end
+        system
+            print(buffer)
+        end
+    end arena scratch
+end
+""")
+        self.assertIn("kol_arena_free", code)
+
+    def test_arena_loop_may_introduce_pointer_taint(self):
+        with self.assertRaisesRegex(KolError, "arena-owned pointers cannot be passed to calls"):
+            self.compile_source("""fn main()
+    arena scratch
+        system
+            mut buffer: ptr = 0
+        end
+        while true
+            system
+                buffer = mem.alloc(32)
+                break
+            end
+        end
+        system
+            print(buffer)
+        end
+    end arena scratch
+end
+""")
+
+
+
 if __name__ == "__main__":
     unittest.main()
