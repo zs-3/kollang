@@ -1624,6 +1624,8 @@ class Codegen:
         self.indent_level -= 1
         self._emit("}")
         self._emit("")
+        self.last_use_expr_ids = saved_last_uses
+        self.moved_owned_vars = saved_moved_vars
 
         if impl_interface:
             alias_fn_name = f"_kol_method_{type_name}_{decl.name}"
