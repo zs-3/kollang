@@ -2090,6 +2090,37 @@ class Codegen:
         if (name in self.func_ret_types or name in self.generic_func_defs or name in self.struct_fields
                 or name in self.extern_fns or self.var_types.get(name, "").startswith("lambda")):
             return None
+        if name == "weak":
+            if len(expr.args) != 1:
+                raise KolError("weak() takes exactly one shared-handle argument", expr.location)
+            arg = expr.args[0]
+            arg_key = self._infer_expr_type(arg)
+            if not self._is_handle_key(arg_key):
+                raise KolError("weak() requires a channel, future, mutex, or atomic handle", arg.location)
+            value = self._gen_expr(arg)
+            helper = "kol_obj_weak" if self._is_borrowed_expr(arg) else "kol_obj_weak_from_owned"
+            return f"{helper}((void*)({value}))"
+        if name == "weak_upgrade":
+            if len(expr.args) != 1:
+                raise KolError("weak_upgrade() takes exactly one weak handle", expr.location)
+            arg = expr.args[0]
+            weak_key = self._infer_expr_type(arg)
+            if not self._is_weak_key(weak_key) or weak_key == "weak_opaque":
+                raise KolError("weak_upgrade() requires a weak(shared-handle) value", arg.location)
+            strong_key = weak_key[5:]
+            value = self._gen_expr(arg)
+            helper = "kol_weak_upgrade" if self._is_borrowed_expr(arg) else "kol_weak_upgrade_take"
+            return f"(({self._ctype_of_key(strong_key)}){helper}({value}))"
+        if name == "weak_is_alive":
+            if len(expr.args) != 1:
+                raise KolError("weak_is_alive() takes exactly one weak handle", expr.location)
+            arg = expr.args[0]
+            weak_key = self._infer_expr_type(arg)
+            if not self._is_weak_key(weak_key) or weak_key == "weak_opaque":
+                raise KolError("weak_is_alive() requires a weak(shared-handle) value", arg.location)
+            value = self._gen_expr(arg)
+            helper = "kol_weak_is_alive" if self._is_borrowed_expr(arg) else "kol_weak_is_alive_take"
+            return f"{helper}({value})"
         if name == "sleep":
             self.uses_conc = True
             return f"kol_sleep_ms({self._gen_expr(expr.args[0]) if expr.args else '0'})"
