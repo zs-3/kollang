@@ -133,6 +133,14 @@ class OwnershipPlanner:
                 "map", "map", "KolMap_si",
                 "kol_map_si_clone", "kol_map_si_drop", True,
             )
+        if name == "KolOptStr":
+            return OwnershipLayout(
+                name, "optional", "KolOptStr",
+                "kol_opt_str_clone", "kol_opt_str_drop", True,
+            )
+        if name in ("KolOptInt", "KolOptFloat"):
+            c_type = "KolOptInt" if name == "KolOptInt" else "KolOptFloat"
+            return OwnershipLayout(name, "trivial", c_type, "copy", "noop")
         if name in _SHARED:
             c_type = _SHARED[name]
             return OwnershipLayout(name, "shared_handle", c_type, "kol_obj_retain", "kol_obj_release", True)
@@ -202,7 +210,7 @@ class OwnershipPlanner:
         handles and weak handles have synchronized headers; value-owned
         aggregates are transferable only when every nested field is.
         """
-        if type_key in ("int", "float", "bool", "str", "void", "map", "KolMap_si"):
+        if type_key in ("int", "float", "bool", "str", "void", "map", "KolMap_si", "KolOptStr", "KolOptInt", "KolOptFloat"):
             return True
         if type_key in ("ptr", "any"):
             return False
