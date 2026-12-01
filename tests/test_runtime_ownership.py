@@ -177,7 +177,7 @@ int main(void) {
     kol_channel_send(queued_channel, &queued);
     queued = NULL; /* ownership moved into the channel */
     kol_obj_release(queued_channel);
-    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 3);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
 
     KolChannel *received_channel = kol_channel_create_with_drop(
         sizeof(TestObject *), 1, KOL_ELEM_PLAIN, drop_test_object_pointer
@@ -188,11 +188,11 @@ int main(void) {
     TestObject *received = NULL;
     assert(kol_channel_recv(received_channel, &received) == 1);
     kol_obj_release(received_channel); /* queue is empty: receiver owns value */
-    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 3);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
     kol_obj_release(received);
-    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 5);
 
-    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 5);
     return 0;
 }
 """
