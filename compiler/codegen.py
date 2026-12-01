@@ -105,11 +105,11 @@ class Codegen:
     # ------------------------------------------------------------------
     HANDLE_NAMES = ("channel", "future", "mutex", "atomic", "weak")
 
-    def _tkey(self, ta) -> str:
+    def _tkey(self, ta, allow_fallible: bool = False) -> str:
         if ta is None:
             return "int"
         n = ta.name
-        if ta.is_fallible:
+        if ta.is_fallible and not allow_fallible:
             raise KolError("fallible types are only valid as function return types", ta.location)
         if ta.is_optional:
             optional_keys = {"str": "KolOptStr", "int": "KolOptInt", "float": "KolOptFloat"}
@@ -495,7 +495,7 @@ class Codegen:
                     if rt_name == "float": self.func_ret_types[decl.name] = "float"
                     elif rt_name == "str": self.func_ret_types[decl.name] = "str"
                     elif rt_name == "bool": self.func_ret_types[decl.name] = "bool"
-                    elif rt_name in ("list", "map"): self.func_ret_types[decl.name] = self._tkey(decl.return_type)
+                    elif rt_name in ("list", "map"): self.func_ret_types[decl.name] = self._tkey(decl.return_type, allow_fallible=True)
                     else: self.func_ret_types[decl.name] = rt_name
                 else:
                     self.func_ret_types[decl.name] = "void"
