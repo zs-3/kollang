@@ -252,6 +252,12 @@ class OwnershipPlanner:
     def _annotation_key(annotation: Optional[TypeAnnotation]) -> str:
         if annotation is None:
             return "int"
+        if annotation.is_fallible:
+            return f"result_{OwnershipPlanner._annotation_key(TypeAnnotation(name=annotation.name, generic_args=annotation.generic_args))}"
+        if annotation.is_optional:
+            return {"str": "KolOptStr", "int": "KolOptInt", "float": "KolOptFloat"}.get(
+                annotation.name, f"optional_{annotation.name}"
+            )
         if annotation.name == "list":
             inner = OwnershipPlanner._annotation_key(annotation.generic_args[0]) if annotation.generic_args else "int"
             return f"list_{inner}"
