@@ -4,6 +4,7 @@ import sys as _sys
 from compiler.ast_nodes import *
 from compiler.errors import KolError
 from compiler.ownership_liveness import OwnershipLiveness
+from compiler.ownership import OwnershipAtom, OwnershipMode, StoreAction, choose_store_action
 
 C_KEYWORDS = {
     "double", "float", "int", "char", "long", "short",
@@ -159,15 +160,34 @@ class Codegen:
     def _is_last_use(self, expr: ASTNode) -> bool:
         return isinstance(expr, Ident) and id(expr) in self.last_use_expr_ids
 
-    def _can_move_from_ident(self, expr: ASTNode, target_name: str, type_key: str) -> bool:
-        return (
-            isinstance(expr, Ident)
-            and expr.name != target_name
-            and expr.name in self.var_types
-            and self._is_local_var(expr.name)
-            and self._owns_value(type_key)
-            and self._is_last_use(expr)
+    def _ownership_atom(self, expr: ASTNode, type_key: str) -> OwnershipAtom:
+        if not self._owns_value(type_key):
+            mode = OwnershipMode.TRIVIAL
+        elif self._is_handle_key(type_key):
+            mode = OwnershipMode.SHARED
+        elif self._is_borrowed_expr(expr):
+            mode = OwnershipMode.BORROWED
+        else:
+            mode = OwnershipMode.OWNED
+        return OwnershipAtom(
+            type_key=type_key,
+            mode=mode,
+            source_name=expr.name if isinstance(expr, Ident) else None,
+            last_use=self._is_last_use(expr),
         )
+
+    def _can_move_from_ident(self, expr: ASTNode, target_name: str, type_key: str) -> bool:
+        if not isinstance(expr, Ident) or expr.name == target_name:
+            return False
+        local_owner = expr.name in self.var_types and self._is_local_var(expr.name)
+        atom = self._ownership_atom(expr, type_key)
+        action = choose_store_action(
+            owns_resources=self._owns_value(type_key),
+            borrowed=atom.mode == OwnershipMode.BORROWED,
+            local_owner=local_owner,
+            last_use=atom.last_use,
+        )
+        return action == StoreAction.MOVE
 
     def _zero_moved_source(self, source_name: str, type_key: str):
         source_c = self._safe_c_name(source_name)
