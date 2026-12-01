@@ -110,6 +110,19 @@ class OwnershipPlannerTests(unittest.TestCase):
         self.assertEqual(planner.layout(fallible).kind, "fallible")
         self.assertTrue(planner.layout(fallible).owns_resources)
 
+    def test_weak_handle_has_independent_owned_weak_lifetime(self):
+        shape = OwnershipPlanner().layout(ann("weak", ann("channel", ann("int"))))
+        self.assertEqual(shape.kind, "weak_handle")
+        self.assertEqual(shape.c_type, "KolWeak")
+        self.assertEqual(shape.clone_op, "kol_weak_clone")
+        self.assertEqual(shape.drop_op, "kol_weak_drop_value")
+        self.assertTrue(shape.owns_resources)
+
+    def test_weak_type_rejects_non_shared_payload(self):
+        shape = OwnershipPlanner().layout(ann("weak", ann("str")))
+        self.assertEqual(shape.kind, "opaque")
+        self.assertFalse(shape.owns_resources)
+
 
 
 class OwnershipCodegenTests(unittest.TestCase):
@@ -528,6 +541,30 @@ end
         self.assertIn("KolStr _kol_ret_val = _kol_result;", code)
         self.assertLess(code.index("kol_str_drop(_kol_scratch)"), code.index("return _kol_ret_val;"))
         self.assertNotIn("kol_str_drop(_kol_result)", code)
+
+    def test_weak_handles_clone_drop_and_upgrade_with_typed_ownership(self):
+        code = self.compile_source("""fn make_weak() -> weak(channel(int))
+    let owner = channel(int)
+    let weak_owner = weak(owner)
+    weak_owner
+end
+
+fn main()
+    let owner = channel(int)
+    let weak_owner = weak(owner)
+    let upgraded = weak_upgrade(weak_owner)
+    print(weak_is_alive(weak_owner))
+    print(upgraded != none)
+    let expired = make_weak()
+    print(weak_is_alive(expired))
+    print(weak_upgrade(expired) == none)
+end
+""")
+        self.assertIn("KolWeak _kol_weak_owner = kol_obj_weak((void*)(_kol_owner));", code)
+        self.assertIn("KolChannel* _kol_upgraded = ((KolChannel*)kol_weak_upgrade(_kol_weak_owner));", code)
+        self.assertIn("kol_weak_drop_value(_kol_weak_owner);", code)
+        self.assertIn("KolWeak _kol_ret_val = _kol_weak_owner;", code)
+        self.assertIn("KolWeak _kol_expired = _kol_fn_make_weak();", code)
 
     def test_method_implicit_return_clones_borrowed_field(self):
         code = self.compile_source("""type Box
