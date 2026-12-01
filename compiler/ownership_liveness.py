@@ -22,10 +22,15 @@ from compiler.ast_nodes import (
 class OwnershipLiveness:
     def __init__(self):
         self.last_uses: Set[int] = set()
+        # Final reads that are mutually exclusive alternatives at a control-
+        # flow join. Codegen may encounter an earlier sibling's move while it
+        # emits a later sibling, but must not use this allowance after the join.
+        self.branch_alternative_uses: Set[int] = set()
 
     def analyze(self, body: Iterable[ASTNode], initially_live: Iterable[str] = ()) -> Set[int]:
         """Return ids of Ident AST nodes whose read is their final use."""
         self.last_uses.clear()
+        self.branch_alternative_uses.clear()
         self._block(list(body), set(initially_live), in_loop=False)
         return set(self.last_uses)
 
@@ -75,6 +80,7 @@ class OwnershipLiveness:
         branch_live = set()
         branch_last_ids = []
         branch_last_names = []
+        alternatives_before = set(self.branch_alternative_uses)
         normalized = [
             list(branch) if isinstance(branch, (list, tuple)) else [branch]
             for branch in branches
@@ -92,10 +98,19 @@ class OwnershipLiveness:
         guaranteed_names = set.intersection(*(set(names.values()) for names in branch_last_names))
         all_branch_ids = set().union(*branch_last_ids)
         self.last_uses.difference_update(all_branch_ids)
+        # Nested branch alternatives are provisional until every path through
+        # this enclosing branch group has been considered.
+        nested_alternatives = self.branch_alternative_uses - alternatives_before
+        self.branch_alternative_uses.difference_update(nested_alternatives)
         for branch, ids, names in zip(normalized, branch_last_ids, branch_last_names):
             if set(names.values()) & guaranteed_names:
                 name_map = self._ident_names_for_ids(branch, ids)
-                self.last_uses.update(node_id for node_id in ids if name_map.get(node_id) in guaranteed_names)
+                accepted = {
+                    node_id for node_id in ids
+                    if name_map.get(node_id) in guaranteed_names
+                }
+                self.last_uses.update(accepted)
+                self.branch_alternative_uses.update(accepted)
         return branch_live
 
     @classmethod
