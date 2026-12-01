@@ -784,8 +784,16 @@ class Codegen:
     def _emit_defers(self, start: int = 0):
         if self.defer_stack and len(self.defer_stack[-1]) > start:
             for defer_stmt in reversed(self.defer_stack[-1][start:]):
+                result_key = self._infer_expr_type(defer_stmt.call)
                 expr_c = self._gen_expr(defer_stmt.call)
-                if expr_c:
+                if not expr_c:
+                    continue
+                if self._owns_value(result_key) and not self._is_borrowed_expr(defer_stmt.call):
+                    discarded = self._temp_var("defer_result")
+                    self._emit(f"{self._ctype_of_key(result_key)} {discarded} = {expr_c};")
+                    for line in self._drop_owned_value(discarded, result_key):
+                        self._emit(line)
+                else:
                     self._emit(f"{expr_c};")
 
     @staticmethod
