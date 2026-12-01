@@ -2062,6 +2062,8 @@ class Codegen:
             return f"kol_weak_clone({value_expr})"
         if type_key in ("KolMap_si", "map"):
             return f"kol_map_si_clone(&({value_expr}))"
+        if type_key == "KolOptStr":
+            return f"kol_opt_str_clone({value_expr})"
         if type_key == "str":
             return f"kol_str_clone({value_expr})"
         if self._is_handle_key(type_key):
@@ -2085,6 +2087,8 @@ class Codegen:
             return [f"kol_weak_drop_value({value_expr});"]
         if type_key in ("KolMap_si", "map"):
             return [f"kol_map_si_drop(&({value_expr}));"]
+        if type_key == "KolOptStr":
+            return [f"kol_opt_str_drop(&({value_expr}));"]
         if type_key == "str":
             return [f"kol_str_drop({value_expr});"]
         if self._is_handle_key(type_key):
@@ -2166,7 +2170,7 @@ class Codegen:
             pass
         elif self._is_weak_key(type_key):
             pass
-        elif type_key in ("KolMap_si", "map"):
+        elif type_key in ("KolMap_si", "map", "KolOptStr"):
             pass
         elif self._is_handle_key(type_key):
             pass
@@ -2193,6 +2197,9 @@ class Codegen:
         elif type_key in ("KolMap_si", "map"):
             clone_body = "*(KolMap_si*)dst = kol_map_si_clone((const KolMap_si*)src);"
             drop_body = "kol_map_si_drop((KolMap_si*)value);"
+        elif type_key == "KolOptStr":
+            clone_body = "*(KolOptStr*)dst = kol_opt_str_clone(*(const KolOptStr*)src);"
+            drop_body = "kol_opt_str_drop((KolOptStr*)value);"
         elif self._is_handle_key(type_key):
             clone_body = f"{c_type} item = *({c_type} const*)src; kol_obj_retain(item); *({c_type}*)dst = item;"
             drop_body = f"kol_obj_release(*({c_type}*)value);"
@@ -2253,7 +2260,7 @@ class Codegen:
         """Clone borrowed values before transferring them to another owner."""
         if not borrowed:
             return []
-        if key in ("str", "KolMap_si", "map") or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys or self._is_weak_key(key):
+        if key in ("str", "KolMap_si", "map", "KolOptStr") or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys or self._is_weak_key(key):
             return [f"{ref} = {self._value_clone_expr(ref, key)};"]
         if self._is_handle_key(key):
             return [f"kol_obj_retain({ref});"]
