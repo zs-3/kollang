@@ -911,7 +911,10 @@ class Codegen:
                     visit(item.body)
 
                 elif isinstance(item, ArenaStmt):
-                    # A nested region gets its own lexical escape validation.
+                    # The enclosing region must still inspect uses of its own
+                    # pointers inside nested regions, while the nested region
+                    # separately validates pointers allocated in its body.
+                    visit(item.body)
                     self._validate_arena_escapes(item.body, outer_names | set(tainted))
 
                 else:
@@ -1813,7 +1816,10 @@ class Codegen:
                     self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind, is_return=True)
                     tail_return_emitted = True
                     continue
-                if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
+                if not isinstance(stmt, (
+                    VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt,
+                    ArenaStmt, SystemBlock, RawBlock, TestBlock, DeferStmt,
+                )):
                     # Route implicit tail expressions through the same ownership-aware
                     # return lowering as an explicit `return`. This clones borrowed
                     # fields/parameters and drops every other local before returning.
@@ -1906,7 +1912,10 @@ class Codegen:
                     self._gen_statement(stmt, is_return=True)
                     tail_return_emitted = True
                     continue
-                if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt, MatchStmt)):
+                if not isinstance(stmt, (
+                    VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt,
+                    MatchStmt, ArenaStmt, SystemBlock, RawBlock, TestBlock, DeferStmt,
+                )):
                     # Keep method tail returns consistent with explicit returns:
                     # transfer local owners, clone borrowed fields/parameters,
                     # and release unrelated locals.
