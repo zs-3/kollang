@@ -1178,6 +1178,27 @@ static inline int64_t kol_map_si_get(KolMap_si* m, KolStr key) {
     return 0;
 }
 
+/* Fallible map returns box the owned map in KolResult.val_ptr. Unwrapping
+ * transfers the map value out and releases only the temporary box. */
+static inline KolResult kol_result_ok_map(KolMap_si value) {
+    KolResult result = {0};
+    KolMap_si* box = (KolMap_si*)malloc(sizeof(KolMap_si));
+    if (!box) kol_rt_panic("out of memory boxing map result");
+    *box = value;
+    result.ok = true;
+    result.val_ptr = box;
+    return result;
+}
+
+static inline KolMap_si kol_result_take_map(KolResult result) {
+    if (!result.ok || !result.val_ptr)
+        kol_rt_panic("attempted to unwrap a failed map result");
+    KolMap_si* box = (KolMap_si*)result.val_ptr;
+    KolMap_si value = *box;
+    free(box);
+    return value;
+}
+
 /* ============================================================================
  * CONCURRENCY (tasks, futures, channels, select, mutex, atomics)
  * Only compiled in when the program uses it (the compiler defines
