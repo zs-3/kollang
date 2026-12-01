@@ -1,6 +1,6 @@
 import unittest
 
-from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt, SystemBlock
+from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt, SystemBlock, Ident
 from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, ConcurrencyTier, choose_store_action
 from compiler.lexer import Lexer
 from compiler.parser import Parser
