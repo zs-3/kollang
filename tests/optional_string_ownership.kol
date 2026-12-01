@@ -1,0 +1,14 @@
+fn maybe_label(found: bool) -> str?
+    if found
+        return "a long optional string payload"
+    end
+    return none
+end
+
+fn main()
+    let present = maybe_label(true)
+    let extracted = present or "a long borrowed fallback"
+    let fallback = maybe_label(false) or "a long direct fallback"
+    print(extracted)
+    print(fallback)
+end
