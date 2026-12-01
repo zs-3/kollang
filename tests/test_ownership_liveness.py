@@ -113,5 +113,38 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertIn(id(read), result)
 
 
+    def test_branch_alternatives_are_marked_separately_from_sequential_last_use(self):
+        then_read = Ident(name="value")
+        else_read = Ident(name="value")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[ReturnStmt(value=then_read)],
+                else_branch=[ReturnStmt(value=else_read)],
+            ),
+        ])
+        self.assertIn(id(then_read), result)
+        self.assertIn(id(else_read), result)
+        self.assertEqual(
+            analysis.branch_alternative_uses,
+            {id(then_read), id(else_read)},
+        )
+
+    def test_conditional_only_read_is_not_a_branch_alternative(self):
+        branch_read = Ident(name="value")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[ReturnStmt(value=branch_read)],
+                else_branch=[],
+            ),
+            ReturnStmt(value=Ident(name="value")),
+        ])
+        self.assertNotIn(id(branch_read), result)
+        self.assertNotIn(id(branch_read), analysis.branch_alternative_uses)
+
+
 if __name__ == "__main__":
     unittest.main()
