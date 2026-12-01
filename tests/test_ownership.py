@@ -1663,5 +1663,24 @@ end
         self.assertIn("kol_print_str(_kol_value)", code)
 
 
+    def test_branch_shadow_moves_do_not_suppress_outer_owner_cleanup(self):
+        code = self.compile_source("""fn main()
+    let value = "outer heap string must still be dropped"
+    if true
+        let value = "then branch local heap string"
+        let consumed = value
+        print(consumed)
+    else
+        let value = "else branch local heap string"
+        let consumed = value
+        print(consumed)
+    end
+    print("finished")
+end
+""")
+        self.assertEqual(code.count("kol_str_drop(_kol_value);"), 1)
+        self.assertGreaterEqual(code.count("_kol_value = (KolStr){0};"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
