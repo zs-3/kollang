@@ -146,5 +146,32 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertNotIn(id(branch_read), analysis.branch_alternative_uses)
 
 
+    def test_branch_local_shadowing_does_not_kill_outer_owner(self):
+        outer_move = Ident(name="value")
+        then_read = Ident(name="value")
+        else_read = Ident(name="value")
+        outer_after = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="value", value=StrLit(value="outer owner")),
+            VarDecl(name="moved", value=outer_move),
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[
+                    VarDecl(name="value", value=StrLit(value="then shadow")),
+                    CallExpr(callee=Ident(name="use"), args=[then_read]),
+                ],
+                else_branch=[
+                    VarDecl(name="value", value=StrLit(value="else shadow")),
+                    CallExpr(callee=Ident(name="use"), args=[else_read]),
+                ],
+            ),
+            CallExpr(callee=Ident(name="use"), args=[outer_after]),
+        ])
+        self.assertNotIn(id(outer_move), result)
+        self.assertNotIn(id(then_read), result)
+        self.assertNotIn(id(else_read), result)
+        self.assertIn(id(outer_after), result)
+
+
 if __name__ == "__main__":
     unittest.main()
