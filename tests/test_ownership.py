@@ -1643,5 +1643,25 @@ end
         self.assertIn("kol_str_drop(_kol_value)", code)
 
 
+    def test_branch_shadowing_restores_outer_type_and_ownership(self):
+        code = self.compile_source("""fn main()
+    let value = "outer string ownership must survive shadowing"
+    let moved = value
+    if true
+        let value: int = 42
+        print(value)
+    else
+        let value: int = 99
+        print(value)
+    end
+    print(value)
+    print(moved)
+end
+""")
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
+        self.assertIn("kol_str_print(_kol_value)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
