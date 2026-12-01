@@ -127,6 +127,26 @@ int main(void) {
     kol_result_drop_error(&error_result);
     assert(!error_result.err_msg.is_heap);
 
+    /* String-key maps own incoming keys, deep-clone their keys, and
+       release every key/node/bucket on drop. Duplicate insertion consumes
+       and drops the incoming duplicate key. */
+    KolMap_si owned_map = kol_map_si_create(4);
+    kol_map_si_set(&owned_map,
+        kol_str_create("a long map key with heap storage"), 7);
+    kol_map_si_set(&owned_map,
+        kol_str_create("a long map key with heap storage"), 9);
+    KolMap_si copied_map = kol_map_si_clone(&owned_map);
+    KolStr map_lookup = kol_str_create("a long map key with heap storage");
+    assert(kol_map_si_get(&owned_map, map_lookup) == 9);
+    assert(kol_map_si_get(&copied_map, map_lookup) == 9);
+    kol_str_drop(map_lookup);
+    kol_map_si_drop(&owned_map);
+    map_lookup = kol_str_create("a long map key with heap storage");
+    assert(kol_map_si_get(&copied_map, map_lookup) == 9);
+    kol_str_drop(map_lookup);
+    kol_map_si_drop(&copied_map);
+    kol_map_si_drop(&copied_map); /* zero-state drop is safe */
+
     KolArena outer_arena;
     kol_arena_init(&outer_arena, 64);
     void *outer_mem = kol_mem_alloc(24);
