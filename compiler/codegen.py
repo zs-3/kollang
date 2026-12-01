@@ -2085,8 +2085,11 @@ class Codegen:
 
         c_fn_name = f"_kol_impl_{impl_interface}_{type_name}_{decl.name}" if impl_interface else f"_kol_method_{type_name}_{decl.name}"
         saved_last_uses = self.last_use_expr_ids
+        saved_branch_alternatives = self.branch_alternative_expr_ids
         saved_moved_vars = self.moved_owned_vars
-        self.last_use_expr_ids = OwnershipLiveness().analyze(decl.body)
+        liveness = OwnershipLiveness()
+        self.last_use_expr_ids = liveness.analyze(decl.body)
+        self.branch_alternative_expr_ids = set(liveness.branch_alternative_uses)
         self.moved_owned_vars = set()
 
         params_code = [f"{type_name}* self"]
@@ -2155,6 +2158,7 @@ class Codegen:
         self._emit("}")
         self._emit("")
         self.last_use_expr_ids = saved_last_uses
+        self.branch_alternative_expr_ids = saved_branch_alternatives
         self.moved_owned_vars = saved_moved_vars
 
         if impl_interface:
