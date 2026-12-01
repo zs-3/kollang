@@ -61,6 +61,46 @@ class OwnershipLiveness:
             live = self._expr(child, live, in_loop)
         return live
 
+    @classmethod
+    def _ident_names(cls, node: ASTNode) -> dict[int, str]:
+        names = {}
+        if isinstance(node, Ident):
+            names[id(node)] = node.name
+        for child in cls._expr_children(node):
+            names.update(cls._ident_names(child))
+        return names
+
+    def _analyze_branches(self, branches: List[List[ASTNode]], live: Set[str], in_loop: bool):
+        """Analyze branches and allow moves only for values consumed on every path."""
+        branch_live = set()
+        branch_last_ids = []
+        branch_last_names = []
+        for branch in branches:
+            before = set(self.last_uses)
+            branch_live |= self._block(branch, live, in_loop)
+            added = self.last_uses - before
+            names = self._ident_names_for_ids(branch, added)
+            branch_last_ids.append(added)
+            branch_last_names.append(names)
+
+        if not branch_last_names:
+            return branch_live
+        guaranteed_names = set.intersection(*branch_last_names)
+        all_branch_ids = set().union(*branch_last_ids)
+        self.last_uses.difference_update(all_branch_ids)
+        for ids, names in zip(branch_last_ids, branch_last_names):
+            if names & guaranteed_names:
+                name_map = self._ident_names_for_ids(branches[branch_last_names.index(names)], ids)
+                self.last_uses.update(node_id for node_id in ids if name_map.get(node_id) in guaranteed_names)
+        return branch_live
+
+    @classmethod
+    def _ident_names_for_ids(cls, nodes: Iterable[ASTNode], wanted: Set[int]) -> dict[int, str]:
+        result = {}
+        for node in nodes:
+            result.update({k: v for k, v in cls._ident_names(node).items() if k in wanted})
+        return result
+
     def _block(self, statements: List[ASTNode], live_out: Set[str], in_loop: bool) -> Set[str]:
         live = set(live_out)
         for stmt in reversed(statements):
@@ -93,10 +133,7 @@ class OwnershipLiveness:
                 branches.append(stmt.else_branch)
             else:
                 branches.append([])
-            branch_live = set()
-            for branch in branches:
-                branch_live |= self._block(branch, live, in_loop)
-            live = branch_live
+            live = self._analyze_branches(branches, live, in_loop)
             for condition, _body in reversed(stmt.elif_branches):
                 live = self._expr(condition, live, in_loop)
             return self._expr(stmt.condition, live, in_loop)
@@ -125,16 +162,16 @@ class OwnershipLiveness:
             return loop_live
 
         if isinstance(stmt, MatchStmt):
-            branch_live = set()
-            for arm in stmt.arms:
-                branch_live |= self._stmt(arm.body, live, in_loop)
+            branches = [arm.body for arm in stmt.arms]
+            branch_live = self._analyze_branches(branches, live, in_loop)
+            for arm in reversed(stmt.arms):
                 branch_live = self._expr(arm.guard, branch_live, in_loop)
             return self._expr(stmt.expr, branch_live, in_loop)
 
         if isinstance(stmt, SelectStmt):
-            branch_live = set()
-            for arm in stmt.arms:
-                branch_live |= self._block(arm.body, live, in_loop)
+            branches = [arm.body for arm in stmt.arms]
+            branch_live = self._analyze_branches(branches, live, in_loop)
+            for arm in reversed(stmt.arms):
                 branch_live = self._expr(arm.value, branch_live, in_loop)
                 branch_live = self._expr(arm.channel, branch_live, in_loop)
             return branch_live
@@ -148,9 +185,12 @@ class OwnershipLiveness:
                 return self._expr(stmt.call, live, in_loop)
             if isinstance(stmt, (ArenaStmt, TestBlock)):
                 return self._block(stmt.body, live, in_loop)
-            branch_live = self._block(stmt.then_branch, live, in_loop)
+            branches = [stmt.then_branch]
             if stmt.else_branch is not None:
-                branch_live |= self._block(stmt.else_branch, live, in_loop)
+                branches.append(stmt.else_branch)
+            else:
+                branches.append([])
+            branch_live = self._analyze_branches(branches, live, in_loop)
             return self._expr(stmt.condition, branch_live, in_loop)
 
         if isinstance(stmt, (BreakStmt, ContinueStmt)):
