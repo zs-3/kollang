@@ -45,6 +45,16 @@ class OwnershipPlannerTests(unittest.TestCase):
         self.assertEqual(shape.clone_op, "kol_obj_retain")
         self.assertEqual(shape.drop_op, "kol_obj_release")
 
+    def test_normalized_list_and_shared_handle_keys(self):
+        planner = OwnershipPlanner()
+        nested = planner.layout_key("list_list_str")
+        self.assertEqual(nested.kind, "list")
+        self.assertEqual(nested.element.kind, "list")
+        self.assertEqual(nested.element.element.kind, "string")
+        shared = planner.layout_key("future_str")
+        self.assertEqual(shared.kind, "shared_handle")
+        self.assertEqual(shared.c_type, "KolFuture*")
+
     def test_list_recursively_describes_owned_element(self):
         shape = OwnershipPlanner().layout(ann("list", ann("str")))
         self.assertEqual(shape.kind, "list")
