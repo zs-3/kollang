@@ -59,6 +59,7 @@ class Codegen:
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
         self.scope_var_type_stack: List[Dict[str, str]] = []
+        self.scope_moved_state_stack: List[Set[str]] = []
         self.active_arena_vars: List[str] = []
         self.loop_scope_depths: List[int] = []
         self.loop_arena_depths: List[int] = []
@@ -76,15 +77,26 @@ class Codegen:
     def _push_scope(self):
         self.scope_stack.append([])
         self.scope_var_type_stack.append(dict(self.var_types))
+        self.scope_moved_state_stack.append(set(self.moved_owned_vars))
 
-    def _restore_scope_types(self):
+    def _restore_scope_bindings(self, scope_vars: List[Tuple[str, str]]):
+        # moved_owned_vars is keyed by source spelling, so a local that shadows
+        # an outer binding must restore the outer binding's moved state at scope
+        # exit. Moves of non-shadowed outer bindings intentionally survive.
+        entry_moved = self.scope_moved_state_stack.pop() if self.scope_moved_state_stack else set()
+        for name in {var_name for var_name, _type_key in scope_vars}:
+            if name in entry_moved:
+                self.moved_owned_vars.add(name)
+            else:
+                self.moved_owned_vars.discard(name)
         if self.scope_var_type_stack:
             self.var_types = self.scope_var_type_stack.pop()
 
     def _pop_scope_without_cleanup(self):
-        if self.scope_stack:
-            self.scope_stack.pop()
-        self._restore_scope_types()
+        if not self.scope_stack:
+            return
+        scope_vars = self.scope_stack.pop()
+        self._restore_scope_bindings(scope_vars)
 
     def _pop_and_emit_cleanup(self, skip_var: Optional[str] = None):
         if not self.scope_stack:
@@ -94,7 +106,7 @@ class Codegen:
             if skip_var and var_name == skip_var:
                 continue
             self._emit_cleanup_for(var_name, type_key)
-        self._restore_scope_types()
+        self._restore_scope_bindings(scope_vars)
 
     def _emit_all_active_scope_cleanups(self, skip_var: Optional[str] = None):
         for scope_vars in reversed(self.scope_stack):
