@@ -167,6 +167,15 @@ class OwnershipLiveness:
 
         if isinstance(stmt, MatchStmt):
             branches = [arm.body for arm in stmt.arms]
+            has_unguarded_wildcard = any(
+                isinstance(arm.pattern, Ident) and arm.pattern.name == "_" and arm.guard is None
+                for arm in stmt.arms
+            )
+            # Integer/range and guarded matches may fall through without an
+            # arm. Model that path explicitly so a read in just the listed
+            # arms can never cause a destructive move.
+            if not has_unguarded_wildcard:
+                branches.append([])
             branch_live = self._analyze_branches(branches, live, in_loop)
             for arm in reversed(stmt.arms):
                 branch_live = self._expr(arm.guard, branch_live, in_loop)
