@@ -59,6 +59,7 @@ class Codegen:
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
         self.active_arena_vars: List[str] = []
         self.loop_scope_depths: List[int] = []
+        self.loop_arena_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
         self.moved_owned_vars: Set[str] = set()
         self.ownership_planner = OwnershipPlanner()
@@ -92,6 +93,9 @@ class Codegen:
         for scope_vars in reversed(self.scope_stack[loop_start_depth:]):
             for var_name, type_key in reversed(scope_vars):
                 self._emit_cleanup_for(var_name, type_key)
+        arena_depth = self.loop_arena_depths[-1] if self.loop_arena_depths else len(self.active_arena_vars)
+        for arena_name in reversed(self.active_arena_vars[arena_depth:]):
+            self._emit(f"kol_arena_free(&{arena_name});")
 
     # ------------------------------------------------------------------
     # Type keys for the concurrency types
@@ -1213,11 +1217,14 @@ class Codegen:
                 self._emit(f"for (int64_t {v_safe} = {start}; {v_safe} {op} {end}; {v_safe} += {step}) {{")
                 self.indent_level += 1
                 self.loop_scope_depths.append(len(self.scope_stack))
+                self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
                 for s in stmt.body:
                     self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
                 self.loop_scope_depths.pop()
+            self.loop_arena_depths.pop()
+                self.loop_arena_depths.pop()
                 self.indent_level -= 1
                 self._emit("}")
             elif self._infer_expr_type(stmt.iterable).startswith("channel"):
@@ -1334,6 +1341,7 @@ class Codegen:
             self._emit("for (;;) {")
             self.indent_level += 1
             self.loop_scope_depths.append(len(self.scope_stack))
+            self.loop_arena_depths.append(len(self.active_arena_vars))
             self._push_scope()
             cond = self._gen_expr(stmt.condition)
             self._emit(f"if (!({cond})) break;")
