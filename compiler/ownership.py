@@ -8,6 +8,7 @@ special cases at each assignment, return, and cleanup site.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Dict, Iterable, Optional, Tuple
 
 from compiler.ast_nodes import EnumDecl, StructField, TypeAnnotation, TypeDecl
@@ -151,3 +152,49 @@ class OwnershipPlanner:
         if inner.type_name == "float":
             return "KolOptFloat"
         return "KolOptInt"
+
+
+class OwnershipMode(str, Enum):
+    """Compile-time ownership state carried by a lowered value atom."""
+
+    TRIVIAL = "trivial"
+    OWNED = "owned"
+    BORROWED = "borrowed"
+    SHARED = "shared"
+
+
+class StoreAction(str, Enum):
+    COPY = "copy"
+    CLONE = "clone"
+    MOVE = "move"
+    TRANSFER = "transfer"
+
+
+@dataclass(frozen=True)
+class OwnershipAtom:
+    type_key: str
+    mode: OwnershipMode
+    source_name: Optional[str] = None
+    last_use: bool = False
+
+
+def choose_store_action(
+    *,
+    owns_resources: bool,
+    borrowed: bool,
+    local_owner: bool,
+    last_use: bool,
+) -> StoreAction:
+    """Resolve a destination store at compile time.
+
+    A borrowed value is cloned before it becomes a new owner. A fresh owned
+    expression transfers directly. An owned local is moved only at its proven
+    final read; otherwise it is cloned so the source remains valid.
+    """
+    if not owns_resources:
+        return StoreAction.COPY
+    if local_owner and last_use:
+        return StoreAction.MOVE
+    if borrowed:
+        return StoreAction.CLONE
+    return StoreAction.TRANSFER
