@@ -23,6 +23,7 @@ typedef struct TestObject {
 } TestObject;
 
 static int destroyed = 0;
+static int channel_drop_calls = 0;
 
 static void destroy_test_object(KolObj *base) {
     TestObject *object = (TestObject *)base;
@@ -41,6 +42,7 @@ static TestObject *new_test_object(void) {
 
 static void drop_test_object_pointer(void *value) {
     TestObject *object = *(TestObject **)value;
+    __atomic_add_fetch(&channel_drop_calls, 1, __ATOMIC_RELAXED);
     kol_obj_release(object);
 }
 
@@ -174,9 +176,18 @@ int main(void) {
         sizeof(TestObject *), 1, KOL_ELEM_PLAIN, drop_test_object_pointer
     );
     TestObject *queued = new_test_object();
+    assert(queued_channel->obj.refs == 1);
+    assert(queued_channel->elem_drop == drop_test_object_pointer);
     kol_channel_send(queued_channel, &queued);
+    assert(queued_channel->len == 1);
     queued = NULL; /* ownership moved into the channel */
     kol_obj_release(queued_channel);
+    if (__atomic_load_n(&channel_drop_calls, __ATOMIC_RELAXED) != 1 ||
+        __atomic_load_n(&destroyed, __ATOMIC_RELAXED) != 4) {
+        fprintf(stderr, "channel cleanup diagnostic: drops=%d destroyed=%d\\n",
+                channel_drop_calls, destroyed);
+    }
+    assert(__atomic_load_n(&channel_drop_calls, __ATOMIC_RELAXED) == 1);
     assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
 
     KolChannel *received_channel = kol_channel_create_with_drop(
