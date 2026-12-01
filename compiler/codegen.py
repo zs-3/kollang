@@ -63,6 +63,7 @@ class Codegen:
         self.loop_arena_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
         self.branch_alternative_expr_ids: Set[int] = set()
+        self.branch_move_entry_stack: List[Set[str]] = []
         self.moved_owned_vars: Set[str] = set()
         self.fallible_result_context: int = 0
         self.ownership_planner = OwnershipPlanner()
@@ -1171,6 +1172,7 @@ class Codegen:
             self.var_types = saved_var_types
         elif isinstance(stmt, IfStmt):
             cond = self._gen_expr(stmt.condition)
+            self.branch_move_entry_stack.append(set(self.moved_owned_vars))
             self._emit(f"if ({cond}) {{")
             self.indent_level += 1
             self._push_scope()
@@ -1207,11 +1209,13 @@ class Codegen:
                 self._emit("}")
                 if i < len(stmt.elif_branches):
                     self.indent_level -= 1
+            self.branch_move_entry_stack.pop()
 
         elif isinstance(stmt, MatchStmt):
             val_var = self._temp_var("match")
             target_expr = self._gen_expr(stmt.expr)
             target_type = self._infer_expr_type(stmt.expr)
+            self.branch_move_entry_stack.append(set(self.moved_owned_vars))
 
             if target_type in self.enum_defs:
                 enum_decl = self.enum_defs[target_type]
@@ -1276,6 +1280,7 @@ class Codegen:
                         self.indent_level -= 1
                         self._emit("}")
                     self._emit("}")
+                    self.branch_move_entry_stack.pop()
                     return
 
             self._emit(f"int64_t {val_var} = {target_expr};")
@@ -1326,6 +1331,7 @@ class Codegen:
                 self._emit("}")
             else:
                 self._emit("}")
+            self.branch_move_entry_stack.pop()
 
         elif isinstance(stmt, ForStmt):
             if isinstance(stmt.iterable, RangeExpr):
@@ -1460,7 +1466,9 @@ class Codegen:
                     self._pop_and_emit_cleanup()
 
         elif isinstance(stmt, SelectStmt):
+            self.branch_move_entry_stack.append(set(self.moved_owned_vars))
             self._gen_select(stmt, current_fn_fallible, current_fn_optional, opt_ret_kind)
+            self.branch_move_entry_stack.pop()
 
         elif isinstance(stmt, WhileStmt):
             # The condition (including any compiler-generated owned-call
@@ -2877,9 +2885,14 @@ class Codegen:
         if isinstance(expr, Ident):
             if expr.name in self.var_types:
                 type_key = self.var_types[expr.name]
+                branch_alternative = (
+                    id(expr) in self.branch_alternative_expr_ids
+                    and bool(self.branch_move_entry_stack)
+                    and expr.name not in self.branch_move_entry_stack[-1]
+                )
                 if (expr.name in self.moved_owned_vars
                         and self._owns_value(type_key)
-                        and id(expr) not in self.branch_alternative_expr_ids):
+                        and not branch_alternative):
                     raise KolError(
                         f"use of moved value '{expr.name}'",
                         expr.location,
