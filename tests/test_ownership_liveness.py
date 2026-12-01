@@ -173,5 +173,51 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertIn(id(outer_after), result)
 
 
+    def test_branch_local_shadow_and_outer_read_are_not_joined_as_one_move(self):
+        local_read = Ident(name="value")
+        outer_read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="value", value=StrLit(value="outer owner")),
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[
+                    VarDecl(name="value", value=StrLit(value="arm-local owner")),
+                    VarDecl(name="copy", value=local_read),
+                ],
+                else_branch=[
+                    CallExpr(callee=Ident(name="use"), args=[outer_read]),
+                ],
+            ),
+        ])
+        self.assertNotIn(id(local_read), result)
+        self.assertNotIn(id(outer_read), result)
+        self.assertNotIn(id(local_read), OwnershipLiveness().branch_alternative_uses)
+
+    def test_match_payload_binding_is_distinct_from_outer_identifier(self):
+        payload_read = Ident(name="body")
+        outer_read = Ident(name="body")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            VarDecl(name="body", value=StrLit(value="outer string")),
+            MatchStmt(
+                expr=Ident(name="message"),
+                arms=[
+                    MatchArm(
+                        pattern=CallExpr(callee=Ident(name="Text"), args=[Ident(name="body")]),
+                        body=CallExpr(callee=Ident(name="use"), args=[payload_read]),
+                    ),
+                    MatchArm(
+                        pattern=Ident(name="_"),
+                        body=CallExpr(callee=Ident(name="use"), args=[outer_read]),
+                    ),
+                ],
+            ),
+        ])
+        self.assertNotIn(id(payload_read), result)
+        self.assertNotIn(id(outer_read), result)
+        self.assertNotIn(id(payload_read), analysis.branch_alternative_uses)
+        self.assertNotIn(id(outer_read), analysis.branch_alternative_uses)
+
+
 if __name__ == "__main__":
     unittest.main()
