@@ -2299,8 +2299,7 @@ class Codegen:
         if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
             self._emit_defers()
         if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
-            if self.scope_stack:
-                self.scope_stack.pop()
+            self._pop_scope_without_cleanup()
         else:
             self._pop_and_emit_cleanup()
         self.defer_stack.pop()
