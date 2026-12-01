@@ -2,7 +2,7 @@ import unittest
 
 from compiler.ast_nodes import (
     Ident, VarDecl, Assignment, ReturnStmt, IfStmt, WhileStmt, BinOp,
-    IntLit, StrLit, CallExpr, TypeAnnotation, MatchStmt, MatchArm, ListExpr,
+    IntLit, StrLit, CallExpr, TypeAnnotation, MatchStmt, MatchArm, ListExpr, ForStmt,
 )
 from compiler.ownership_liveness import OwnershipLiveness
 
