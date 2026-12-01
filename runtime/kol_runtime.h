@@ -698,6 +698,29 @@ static inline KolResult kol_result_ok_int(int64_t v) { KolResult r = {0}; r.ok =
 static inline KolResult kol_result_ok_float(double v) { KolResult r = {0}; r.ok = true; r.val_float = v; return r; }
 static inline KolResult kol_result_ok_bool(bool v) { KolResult r = {0}; r.ok = true; r.val_bool = v; return r; }
 static inline KolResult kol_result_ok_str(KolStr v) { KolResult r = {0}; r.ok = true; r.val_str = v; return r; }
+static inline KolResult kol_result_ok_ptr(void* v) { KolResult r = {0}; r.ok = true; r.val_ptr = v; return r; }
+
+/* Box a value whose C representation is not one of KolResult's scalar
+ * variants. The bytes are transferred into the result; nested ownership is
+ * therefore transferred as well, not cloned. */
+static inline KolResult kol_result_ok_box(const void* value, size_t size) {
+    if (!value || size == 0) kol_rt_panic("invalid boxed result value");
+    void* box = malloc(size);
+    if (!box) kol_rt_panic("out of memory boxing result value");
+    memcpy(box, value, size);
+    KolResult r = {0};
+    r.ok = true;
+    r.val_ptr = box;
+    return r;
+}
+
+static inline void kol_result_take_box(KolResult result, void* out, size_t size) {
+    if (!result.ok || !result.val_ptr || !out || size == 0)
+        kol_rt_panic("attempted to unwrap invalid boxed result");
+    memcpy(out, result.val_ptr, size);
+    free(result.val_ptr);
+}
+
 static inline KolResult kol_result_err(KolStr err) { KolResult r = {0}; r.ok = false; r.err_msg = err; return r; }
 
 /* Drop an error message when a fallback consumes a failed result. A zero
