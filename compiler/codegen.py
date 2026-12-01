@@ -95,15 +95,22 @@ class Codegen:
     #   mutex      -> "mutex"          atomic    -> "atomic"
     #   [T]        -> "list_<T>"
     # ------------------------------------------------------------------
-    HANDLE_NAMES = ("channel", "future", "mutex", "atomic")
+    HANDLE_NAMES = ("channel", "future", "mutex", "atomic", "weak")
 
     def _tkey(self, ta) -> str:
         if ta is None:
             return "int"
         n = ta.name
-        if n in ("channel", "future", "weak"):
+        if n in ("channel", "future"):
             inner = self._tkey(ta.generic_args[0]) if ta.generic_args else "int"
             return f"{n}_{inner}"
+        if n == "weak":
+            if len(ta.generic_args) != 1:
+                raise KolError("weak<T> requires exactly one shared-handle type", ta.location)
+            inner = self._tkey(ta.generic_args[0])
+            if not self._is_handle_key(inner):
+                raise KolError("weak<T> can only wrap channel, future, mutex, or atomic", ta.location)
+            return f"weak_{inner}"
         if n == "list":
             return f"list_{self._tkey(ta.generic_args[0])}" if ta.generic_args else "list_int"
         return n
