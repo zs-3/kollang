@@ -652,6 +652,45 @@ end
 """)
         self.assertNotIn("non-exhaustive match in return position", code)
 
+    def test_arena_alloc_routes_through_region_and_cleans_scope(self):
+        code = self.compile_source("""fn main()
+    arena scratch
+        let buffer = mem.alloc(32)
+        mem.set(buffer, 0, 32)
+        mem.free(buffer)
+    end arena scratch
+end
+""")
+        self.assertIn("kol_arena_init(&_kol_arena_scratch", code)
+        self.assertIn("kol_mem_alloc(32)", code)
+        self.assertIn("kol_mem_free(_kol_buffer)", code)
+        self.assertIn("kol_arena_free(&_kol_arena_scratch)", code)
+
+    def test_arena_rejects_returned_pointer(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""fn leak() -> ptr
+    arena scratch
+        let buffer = mem.alloc(32)
+        return buffer
+    end arena scratch
+end
+
+fn main()
+    let ignored = leak()
+end
+""")
+
+    def test_arena_rejects_assignment_to_outer_pointer(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""fn main()
+    mut escaped: ptr = 0
+    arena scratch
+        let buffer = mem.alloc(32)
+        escaped = buffer
+    end arena scratch
+end
+""")
+
     def test_freeze_builtins_accept_shared_handles_and_emit_runtime_calls(self):
         code = self.compile_source("""fn main()
     let owner = channel(int)
