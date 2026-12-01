@@ -1770,8 +1770,13 @@ class Codegen:
 
         elif isinstance(stmt, WhenStmt):
             branch = self._eval_when_branch(stmt)
+            # This compile-time branch can be nested inside a runtime branch.
+            # Snapshot the selected body's entry so outer move allowances
+            # cannot revive a value moved earlier in the current body.
+            self.branch_move_entry_stack.append(set(self.moved_owned_vars))
             for s in branch:
                 self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind, is_return)
+            self.branch_move_entry_stack.pop()
 
         elif isinstance(stmt, SystemBlock):
             old_sys = self.in_system_block
