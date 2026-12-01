@@ -1039,5 +1039,29 @@ end
 
 
 
+
+    def test_fallible_map_result_transfers_payload_and_drops_errors_on_or(self):
+        code = self.compile_source("""fn maybe_map(value: int) -> map!
+    if value < 0
+        fail "a long owned map creation error"
+    end
+    return {"created": 42}
+end
+
+fn main()
+    let good = maybe_map(1) or {"fallback": 0}
+    let bad = maybe_map(-1) or {"fallback": 7}
+    print(good["created"])
+    print(bad["fallback"])
+end
+""")
+        self.assertIn("kol_result_ok_map(_kol_ret_val)", code)
+        self.assertIn("kol_result_take_map(_kol_res_", code)
+        self.assertIn("kol_result_drop_error(&_kol_res_", code)
+        self.assertIn("KolMap_si _kol_good", code)
+        self.assertIn("KolMap_si _kol_bad", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
