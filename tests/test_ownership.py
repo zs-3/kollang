@@ -3,7 +3,7 @@ import unittest
 from compiler.ast_nodes import (
     EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt,
     SystemBlock, Ident, MultiAssignStmt, LambdaExpr, WhenStmt, ReturnStmt,
-    BoolLit,
+    BoolLit, CallExpr,
 )
 from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, ConcurrencyTier, choose_store_action
 from compiler.lexer import Lexer
@@ -1603,6 +1603,24 @@ fn main()
     await job
 end
 """)
+
+
+    def test_when_branch_cannot_reuse_outer_branch_move_allowance(self):
+        codegen = Codegen("ownership_test.kol")
+        codegen.var_types["value"] = "str"
+        codegen.moved_owned_vars.add("value")
+        read = Ident(name="value")
+        codegen.last_use_expr_ids.add(id(read))
+        codegen.branch_alternative_expr_ids.add(id(read))
+        # Simulate an enclosing runtime branch that began before value moved.
+        codegen.branch_move_entry_stack.append(set())
+        statement = WhenStmt(
+            condition=BoolLit(value=True),
+            then_branch=[CallExpr(callee=Ident(name="print"), args=[read])],
+            else_branch=[],
+        )
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            codegen._gen_statement(statement)
 
 
 if __name__ == "__main__":
