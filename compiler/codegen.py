@@ -1637,6 +1637,8 @@ class Codegen:
                 type_str = "bool"
             elif t_inf == "ptr":
                 type_str = "void*"
+            elif t_inf in ("KolMap_si", "map"):
+                type_str = "KolMap_si"
             elif self._is_handle_key(t_inf) or self._is_weak_key(t_inf):
                 type_str = self._ctype_of_key(t_inf)
             elif t_inf not in ("int", "void") and t_inf in self.struct_fields:
