@@ -994,13 +994,16 @@ class Codegen:
                 target_key = self.var_types[stmt.target.name]
                 if self._owns_value(target_key):
                     target_c = self._safe_c_name(stmt.target.name)
-                    self.moved_owned_vars.discard(stmt.target.name)
                     value_c = self._gen_expr(stmt.value)
                     if isinstance(stmt.value, ListExpr) and target_key.startswith("list"):
                         self.list_type_hint = target_key
                         value_c = self._gen_expr(stmt.value)
                         self.list_type_hint = None
                     move_source = self._can_move_from_ident(stmt.value, stmt.target.name, target_key)
+                    # A moved binding may be reinitialized, but its old moved
+                    # state must remain visible while evaluating the RHS. This
+                    # makes "value = value" after a move a compile-time error.
+                    self.moved_owned_vars.discard(stmt.target.name)
                     if self._is_borrowed_expr(stmt.value) and not move_source:
                         value_c = self._value_clone_expr(value_c, target_key)
                     tmp = self._temp_var("assign_owned")
