@@ -75,12 +75,23 @@ class OwnershipLivenessTests(unittest.TestCase):
                 expr=Ident(name="tag"),
                 arms=[
                     MatchArm(pattern=IntLit(value=0), body=ReturnStmt(value=first)),
-                    MatchArm(pattern=IntLit(value=1), body=ReturnStmt(value=second)),
+                    MatchArm(pattern=Ident(name="_"), body=ReturnStmt(value=second)),
                 ],
             ),
         ])
         self.assertIn(id(first), result)
         self.assertIn(id(second), result)
+
+    def test_non_exhaustive_match_preserves_values_on_fallthrough(self):
+        read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            MatchStmt(
+                expr=Ident(name="tag"),
+                arms=[MatchArm(pattern=IntLit(value=0), body=ReturnStmt(value=read))],
+            ),
+            ReturnStmt(value=Ident(name="value")),
+        ])
+        self.assertNotIn(id(read), result)
 
     def test_loop_reads_are_not_marked_as_move_candidates(self):
         read = Ident(name="value")
