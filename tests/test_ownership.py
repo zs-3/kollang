@@ -1021,6 +1021,7 @@ fn main()
     let key = "a long borrowed map key"
     let values = {key: 7, "a long duplicate map key": 8, "a long duplicate map key": 9}
     let copied = values
+    print(values["a long borrowed map key"])
     let returned = make_map(copied)
     print(returned["a long duplicate map key"])
     let maps: [map] = [returned]
@@ -1033,6 +1034,7 @@ end
         self.assertIn("kol_map_si_drop(&(_kol_values))", code)
         self.assertIn("_kol_clone_elem_KolMap_si", code)
         self.assertIn("_kol_drop_elem_KolMap_si", code)
+        self.assertIn("KolMap_si _kol_nested", code)
         self.assertIn("kol_str_drop(_kol_map_key_", code)
 
 
