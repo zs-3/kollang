@@ -1132,5 +1132,31 @@ end
 
 
 
+
+    def test_fallible_struct_results_preserve_typed_owned_payloads(self):
+        code = self.compile_source("""type Person
+    name: str
+end
+
+fn make_person(fail_now: bool) -> Person!
+    if fail_now
+        fail "a long person construction error"
+    end
+    return Person(name: "a long person name transferred through KolResult")
+end
+
+fn main()
+    let person = make_person(false) or Person(name: "fallback person")
+    print(person.name)
+end
+""")
+        self.assertIn("kol_result_ok_box(&_kol_ret_val, sizeof(_kol_ret_val))", code)
+        self.assertIn("kol_result_take_box(_kol_res_", code)
+        self.assertIn("Person _kol_or_value_", code)
+        self.assertIn("_kol_drop_Person", code)
+        self.assertIn("kol_result_drop_error(&_kol_res_", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
