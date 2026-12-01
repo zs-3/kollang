@@ -2104,6 +2104,16 @@ class Codegen:
         if (name in self.func_ret_types or name in self.generic_func_defs or name in self.struct_fields
                 or name in self.extern_fns or self.var_types.get(name, "").startswith("lambda")):
             return None
+        if name == "freeze" or name == "is_frozen":
+            if len(expr.args) != 1:
+                raise KolError(f"{name}() takes exactly one shared-handle argument", expr.location)
+            arg = expr.args[0]
+            key = self._infer_expr_type(arg)
+            if not self._is_handle_key(key):
+                raise KolError(f"{name}() requires a channel, future, mutex, or atomic handle", arg.location)
+            value = self._gen_expr(arg)
+            helper = "kol_obj_freeze" if name == "freeze" else "kol_obj_is_frozen"
+            return f"{helper}((void*)({value}))"
         if name == "weak":
             if len(expr.args) != 1:
                 raise KolError("weak() takes exactly one shared-handle argument", expr.location)
@@ -3065,7 +3075,7 @@ class Codegen:
                 if fn_name == "weak_upgrade" and expr.args:
                     weak_key = self._infer_expr_type(expr.args[0])
                     return weak_key[5:] if self._is_weak_key(weak_key) else "ptr"
-                if fn_name == "weak_is_alive": return "bool"
+                if fn_name == "weak_is_alive" or fn_name in ("freeze", "is_frozen"): return "bool"
                 if (fn_name not in self.func_ret_types and fn_name not in self.generic_func_defs
                         and fn_name not in self.struct_fields and fn_name not in self.extern_fns):
                     if fn_name == "mutex": return "mutex"
