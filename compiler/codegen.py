@@ -2720,13 +2720,16 @@ class Codegen:
                     # String interpolation borrows the C string only during
                     # kol_str_format. A fresh expression is materialized once,
                     # then its owned KolStr is dropped after formatting.
-                    if not self._is_borrowed_expr(part):
-                        temp = self._temp_var("interp_str")
-                        self._emit(f"KolStr {temp} = {sub_expr};")
+                    borrowed = self._is_borrowed_expr(part)
+                    temp = self._temp_var("interp_str")
+                    self._emit(f"KolStr {temp} = {sub_expr};")
+                    if not borrowed:
                         owned_string_temps.append(temp)
-                        sub_expr = temp
                     fmt_parts.append("%s")
-                    args.append(f"kol_str_cstr_tmp({sub_expr})")
+                    # Pass a pointer into each stable stack copy. The rotating
+                    # kol_str_cstr_tmp ring is intentionally not used here:
+                    # interpolation can contain more than four string values.
+                    args.append(f"kol_str_cstr(&{temp})")
                 elif t == "float":
                     fmt_parts.append("%g")
                     args.append(f"({sub_expr})")
