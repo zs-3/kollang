@@ -1678,8 +1678,8 @@ end
     print("finished")
 end
 """)
-        self.assertEqual(code.count("kol_str_drop(_kol_value);"), 1)
-        self.assertGreaterEqual(code.count("_kol_value = (KolStr){0};"), 2)
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_value);"), 3)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
 
     def test_enum_match_payload_binding_restores_shadowed_outer_type(self):
