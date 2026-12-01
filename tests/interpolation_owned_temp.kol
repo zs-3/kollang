@@ -1,0 +1,8 @@
+fn make_label() -> str
+    return "a long generated interpolation string"
+end
+
+fn main()
+    let text = "first {make_label()} second {make_label().upper()}"
+    print(text)
+end
