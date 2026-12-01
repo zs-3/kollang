@@ -399,7 +399,8 @@ static int kol_spin_ok(void) {
 }
 
 #define KOL_ELEM_PLAIN 0
-#define KOL_ELEM_STR   1   /* elements are KolStr: release leftovers on destroy */
+#define KOL_ELEM_STR   1   /* legacy string drop path */
+typedef void (*KolChannelDropFn)(void* value);
 
 typedef struct KolChannel {
     KolObj obj;                 /* must be first */
@@ -413,13 +414,15 @@ typedef struct KolChannel {
     size_t head;
     int closed;
     int elem_kind;
+    KolChannelDropFn elem_drop;
 } KolChannel;
 
 KOL_FN void kol_channel_destroy(KolObj* o) {
     KolChannel* ch = (KolChannel*)o;
-    if (ch->elem_kind == KOL_ELEM_STR) {
-        for (size_t i = 0; i < ch->len; i++)
-            kol_str_drop(*(KolStr*)(ch->buf + ((ch->head + i) % ch->cap) * ch->elem_size));
+    for (size_t i = 0; i < ch->len; i++) {
+        void* value = ch->buf + ((ch->head + i) % ch->cap) * ch->elem_size;
+        if (ch->elem_drop) ch->elem_drop(value);
+        else if (ch->elem_kind == KOL_ELEM_STR) kol_str_drop(*(KolStr*)value);
     }
     pthread_mutex_destroy(&ch->mu);
     pthread_cond_destroy(&ch->not_empty);
@@ -427,7 +430,9 @@ KOL_FN void kol_channel_destroy(KolObj* o) {
     free(ch->buf);
 }
 
-KOL_FN KolChannel* kol_channel_create(size_t elem_size, int64_t cap, int elem_kind) {
+KOL_FN KolChannel* kol_channel_create_with_drop(
+    size_t elem_size, int64_t cap, int elem_kind, KolChannelDropFn elem_drop
+) {
     if (cap < 1) kol_rt_panic("channel capacity must be at least 1");
     KolChannel* ch = (KolChannel*)calloc(1, sizeof(KolChannel));
     if (!ch) kol_rt_panic("out of memory creating a channel");
@@ -437,10 +442,15 @@ KOL_FN KolChannel* kol_channel_create(size_t elem_size, int64_t cap, int elem_ki
     ch->elem_size = elem_size;
     ch->cap = (size_t)cap;
     ch->elem_kind = elem_kind;
+    ch->elem_drop = elem_drop;
     pthread_mutex_init(&ch->mu, NULL);
     pthread_cond_init(&ch->not_empty, NULL);
     pthread_cond_init(&ch->not_full, NULL);
     return ch;
+}
+
+KOL_FN KolChannel* kol_channel_create(size_t elem_size, int64_t cap, int elem_kind) {
+    return kol_channel_create_with_drop(elem_size, cap, elem_kind, NULL);
 }
 
 static inline void kol_channel_push_locked(KolChannel* ch, const void* value) {
