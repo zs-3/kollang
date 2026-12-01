@@ -1158,5 +1158,31 @@ end
 
 
 
+
+    def test_fallible_calls_cannot_be_silently_ignored(self):
+        with self.assertRaisesRegex(KolError, "must be consumed with"):
+            self.compile_source("""fn maybe_value() -> int!
+    return 7
+end
+
+fn main()
+    let ignored = maybe_value()
+end
+""")
+
+    def test_task_functions_reject_unhandled_fallible_return_contracts(self):
+        with self.assertRaisesRegex(KolError, "task functions cannot return fallible"):
+            self.compile_source("""task fn maybe_value() -> str!
+    return "a long task result"
+end
+
+fn main()
+    let job = spawn maybe_value()
+    await job
+end
+""")
+
+
+
 if __name__ == "__main__":
     unittest.main()
