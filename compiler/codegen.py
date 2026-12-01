@@ -67,6 +67,10 @@ class Codegen:
         self.moved_owned_vars: Set[str] = set()
         self.fallible_result_context: int = 0
         self.ownership_planner = OwnershipPlanner()
+        self.global_mut_vars: Set[str] = set()
+        self.concurrent_callable_keys: Set[str] = set()
+        self.current_fn_concurrent: bool = False
+        self.current_fn_param_names: Set[str] = set()
 
     def _push_scope(self):
         self.scope_stack.append([])
@@ -585,6 +589,7 @@ class Codegen:
         elif isinstance(node, ScriptProgram):
             all_nodes = node.statements
 
+        self._prepare_concurrent_global_access(all_nodes)
         self.extern_fns = {}
         self.extern_headers = set()
 
@@ -833,6 +838,86 @@ class Codegen:
                         if isinstance(child, ASTNode):
                             yield from Codegen._walk_ast_nodes(child)
 
+    @staticmethod
+    def _walk_nested_ast(value):
+        """Walk AST nodes through dataclass fields, including tuple branches."""
+        if isinstance(value, ASTNode):
+            yield value
+            for child in vars(value).values():
+                yield from Codegen._walk_nested_ast(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                yield from Codegen._walk_nested_ast(child)
+        elif isinstance(value, dict):
+            for child in value.values():
+                yield from Codegen._walk_nested_ast(child)
+
+    def _prepare_concurrent_global_access(self, nodes: List[ASTNode]):
+        """Find mutable globals reachable from task functions through calls."""
+        self.global_mut_vars = {
+            node.name for node in nodes
+            if isinstance(node, VarDecl) and node.is_mut
+        }
+        callables = {}
+        method_keys_by_name = {}
+        task_roots = []
+
+        for node in nodes:
+            if isinstance(node, FunctionDecl):
+                key = f"fn:{node.name}"
+                callables[key] = node
+                if node.is_task:
+                    task_roots.append(key)
+            elif isinstance(node, TypeDecl):
+                for method in node.methods:
+                    key = f"method:{node.name}.{method.name}"
+                    callables[key] = method
+                    method_keys_by_name.setdefault(method.name, set()).add(key)
+                for impl in node.impls:
+                    for method in impl.methods:
+                        key = f"method:{node.name}.{method.name}"
+                        callables[key] = method
+                        method_keys_by_name.setdefault(method.name, set()).add(key)
+
+        edges = {key: set() for key in callables}
+        for key, decl in callables.items():
+            for child in self._walk_nested_ast(decl.body):
+                if isinstance(child, CallExpr):
+                    callee = child.callee
+                    if isinstance(callee, Ident):
+                        edges[key].add(f"fn:{callee.name}")
+                    elif (
+                        isinstance(callee, FieldAccess)
+                        and isinstance(callee.target, Ident)
+                    ):
+                        edges[key].add(f"method:{callee.target.name}.{callee.field_name}")
+                elif isinstance(child, MethodCallExpr):
+                    edges[key].update(method_keys_by_name.get(child.method_name, ()))
+
+        reachable = set()
+        pending = list(task_roots)
+        while pending:
+            key = pending.pop()
+            if key in reachable or key not in callables:
+                continue
+            reachable.add(key)
+            pending.extend(edges.get(key, ()))
+        self.concurrent_callable_keys = reachable
+
+    def _check_concurrent_global_access(self, expr: ASTNode):
+        if (
+            self.current_fn_concurrent
+            and isinstance(expr, Ident)
+            and expr.name in self.global_mut_vars
+            and expr.name not in self.current_fn_param_names
+            and not self._is_local_var(expr.name)
+        ):
+            raise KolError(
+                f"task-reachable code cannot access mutable global '{expr.name}'",
+                expr.location,
+                hint="pass state explicitly or use an atomic, mutex, or channel handle",
+            )
+
     @classmethod
     def _arena_expr_uses(cls, node, names: Set[str]) -> bool:
         return any(isinstance(child, Ident) and child.name in names
@@ -1064,6 +1149,8 @@ class Codegen:
         elif isinstance(stmt, UseStmt):
             pass
         elif isinstance(stmt, Assignment):
+            if isinstance(stmt.target, Ident):
+                self._check_concurrent_global_access(stmt.target)
             if isinstance(stmt.target, Ident) and stmt.op == "=" and isinstance(stmt.value, BinOp) and stmt.value.op == "+":
                 if isinstance(stmt.value.left, Ident) and stmt.value.left.name == stmt.target.name and self.var_types.get(stmt.target.name) == "str":
                     # This optimized append path still reads the old target.
@@ -1973,6 +2060,10 @@ class Codegen:
             else: ret_type = rt
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
+        saved_concurrent = self.current_fn_concurrent
+        saved_param_names = self.current_fn_param_names
+        self.current_fn_concurrent = f"fn:{decl.name}" in self.concurrent_callable_keys
+        self.current_fn_param_names = {p.name for p in decl.params}
         saved_last_uses = self.last_use_expr_ids
         saved_branch_alternatives = self.branch_alternative_expr_ids
         saved_moved_vars = self.moved_owned_vars
@@ -2071,6 +2162,8 @@ class Codegen:
         self.last_use_expr_ids = saved_last_uses
         self.branch_alternative_expr_ids = saved_branch_alternatives
         self.moved_owned_vars = saved_moved_vars
+        self.current_fn_concurrent = saved_concurrent
+        self.current_fn_param_names = saved_param_names
 
         self.indent_level -= 1
         self._emit("}")
@@ -2096,6 +2189,10 @@ class Codegen:
         self.type_impl_methods[type_name][decl.name] = decl.return_type.name if decl.return_type else "void"
 
         c_fn_name = f"_kol_impl_{impl_interface}_{type_name}_{decl.name}" if impl_interface else f"_kol_method_{type_name}_{decl.name}"
+        saved_concurrent = self.current_fn_concurrent
+        saved_param_names = self.current_fn_param_names
+        self.current_fn_concurrent = f"method:{type_name}.{decl.name}" in self.concurrent_callable_keys
+        self.current_fn_param_names = {"self"} | {p.name for p in decl.params}
         saved_last_uses = self.last_use_expr_ids
         saved_branch_alternatives = self.branch_alternative_expr_ids
         saved_moved_vars = self.moved_owned_vars
@@ -2172,6 +2269,8 @@ class Codegen:
         self.last_use_expr_ids = saved_last_uses
         self.branch_alternative_expr_ids = saved_branch_alternatives
         self.moved_owned_vars = saved_moved_vars
+        self.current_fn_concurrent = saved_concurrent
+        self.current_fn_param_names = saved_param_names
 
         if impl_interface:
             alias_fn_name = f"_kol_method_{type_name}_{decl.name}"
@@ -2883,6 +2982,7 @@ class Codegen:
             return "0"
 
         if isinstance(expr, Ident):
+            self._check_concurrent_global_access(expr)
             if expr.name in self.var_types:
                 type_key = self.var_types[expr.name]
                 branch_alternative = (
