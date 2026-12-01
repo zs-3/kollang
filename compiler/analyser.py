@@ -259,6 +259,10 @@ class Analyser:
             return "any"
 
         if isinstance(expr, MethodCallExpr):
+            if isinstance(expr.object, Ident) and expr.object.name == "mem":
+                for a in expr.args: self._analyse_expr(a)
+                if expr.method_name in ("alloc", "realloc"): return "ptr"
+                return "void"
             obj_t = self._analyse_expr(expr.object)
             for a in expr.args: self._analyse_expr(a)
             if expr.method_name in ["upper", "lower", "trim", "replace", "to_str"]:
