@@ -150,6 +150,17 @@ class OwnershipPlannerTests(unittest.TestCase):
         self.assertEqual(shape.drop_op, "kol_weak_drop_value")
         self.assertTrue(shape.owns_resources)
 
+
+    def test_map_layout_is_owned_and_sendable(self):
+        shape = OwnershipPlanner().layout(ann("map"))
+        self.assertEqual(shape.kind, "map")
+        self.assertEqual(shape.c_type, "KolMap_si")
+        self.assertEqual(shape.clone_op, "kol_map_si_clone")
+        self.assertEqual(shape.drop_op, "kol_map_si_drop")
+        self.assertTrue(shape.owns_resources)
+        self.assertTrue(OwnershipPlanner().is_sendable_key("KolMap_si"))
+        self.assertEqual(OwnershipPlanner().concurrency_tier("KolMap_si"), ConcurrencyTier.MOVED)
+
     def test_weak_type_rejects_non_shared_payload(self):
         shape = OwnershipPlanner().layout(ann("weak", ann("str")))
         self.assertEqual(shape.kind, "opaque")
@@ -996,6 +1007,33 @@ end
 """)
         self.assertIn("KolStr _kol_defer_result_", code)
         self.assertIn("kol_str_drop(_kol_defer_result_", code)
+
+
+
+
+    def test_map_literals_clone_borrowed_keys_and_drop_owned_maps(self):
+        code = self.compile_source("""fn make_map(source: map) -> map
+    let copied = source
+    return copied
+end
+
+fn main()
+    let key = "a long borrowed map key"
+    let values = {key: 7, "a long duplicate map key": 8, "a long duplicate map key": 9}
+    let copied = values
+    let returned = make_map(copied)
+    print(returned["a long duplicate map key"])
+    let maps: [map] = [returned]
+    let nested = maps[0]
+    print(nested["a long borrowed map key"])
+end
+""")
+        self.assertIn("kol_str_clone(_kol_key)", code)
+        self.assertIn("kol_map_si_clone(&(_kol_values))", code)
+        self.assertIn("kol_map_si_drop(&(_kol_values))", code)
+        self.assertIn("_kol_clone_elem_KolMap_si", code)
+        self.assertIn("_kol_drop_elem_KolMap_si", code)
+        self.assertIn("kol_str_drop(_kol_map_key_", code)
 
 
 
