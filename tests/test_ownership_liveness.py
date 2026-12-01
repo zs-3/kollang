@@ -1,0 +1,65 @@
+import unittest
+
+from compiler.ast_nodes import (
+    Ident, VarDecl, Assignment, ReturnStmt, IfStmt, WhileStmt, BinOp,
+    IntLit, StrLit, CallExpr, TypeAnnotation,
+)
+from compiler.ownership_liveness import OwnershipLiveness
+
+
+class OwnershipLivenessTests(unittest.TestCase):
+    def test_final_read_is_marked(self):
+        first = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="copy", value=first),
+            ReturnStmt(value=Ident(name="copy")),
+        ])
+        self.assertIn(id(first), result)
+
+    def test_read_is_not_last_when_used_later(self):
+        first = Ident(name="value")
+        later = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="copy", value=first),
+            CallExpr(callee=Ident(name="consume"), args=[later]),
+        ])
+        self.assertNotIn(id(first), result)
+        self.assertIn(id(later), result)
+
+    def test_branch_join_keeps_value_live_if_any_path_uses_it(self):
+        candidate = Ident(name="value")
+        branch_read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="copy", value=candidate),
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[ReturnStmt(value=branch_read)],
+                else_branch=[],
+            ),
+            ReturnStmt(value=Ident(name="value")),
+        ])
+        self.assertNotIn(id(candidate), result)
+        self.assertIn(id(branch_read), result)
+
+    def test_loop_reads_are_not_marked_as_move_candidates(self):
+        read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            WhileStmt(
+                condition=BinOp(left=Ident(name="i"), op="<", right=IntLit(value=2)),
+                body=[CallExpr(callee=Ident(name="use"), args=[read])],
+            ),
+            ReturnStmt(value=Ident(name="value")),
+        ])
+        self.assertNotIn(id(read), result)
+
+    def test_overwrite_kills_previous_value(self):
+        read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            Assignment(target=Ident(name="value"), op="=", value=StrLit(value="replaced")),
+            ReturnStmt(value=read),
+        ])
+        self.assertIn(id(read), result)
+
+
+if __name__ == "__main__":
+    unittest.main()
