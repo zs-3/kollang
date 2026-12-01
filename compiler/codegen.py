@@ -2985,7 +2985,28 @@ class Codegen:
             idx = self._gen_expr(expr.index)
             target_t = self._infer_expr_type(expr.target)
             if target_t == "KolMap_si":
-                return f"kol_map_si_get(&{target}, {idx})"
+                # Map keys are borrowed for lookup. Materialize fresh keys and
+                # ephemeral map receivers so both can be released after the
+                # integer result has been read.
+                map_expr = target
+                owned_map = self._owns_value(target_t) and not self._is_borrowed_expr(expr.target)
+                if owned_map:
+                    map_tmp = self._temp_var("map_receiver")
+                    self._emit(f"KolMap_si {map_tmp} = {target};")
+                    map_expr = map_tmp
+                key_expr = idx
+                owned_key = self._owns_value(self._infer_expr_type(expr.index)) and not self._is_borrowed_expr(expr.index)
+                if owned_key:
+                    key_tmp = self._temp_var("map_key")
+                    self._emit(f"KolStr {key_tmp} = {idx};")
+                    key_expr = key_tmp
+                value_tmp = self._temp_var("map_value")
+                self._emit(f"int64_t {value_tmp} = kol_map_si_get(&{map_expr}, {key_expr});")
+                if owned_key:
+                    self._emit(f"kol_str_drop({key_tmp});")
+                if owned_map:
+                    self._emit(f"kol_map_si_drop(&{map_tmp});")
+                return value_tmp
             elem_c_t = "int64_t"
             if target_t == "list_str": elem_c_t = "KolStr"
             elif target_t == "list_float": elem_c_t = "double"
@@ -3027,8 +3048,19 @@ class Codegen:
             map_var = self._temp_var("map")
             self._emit(f"KolMap_si {map_var} = kol_map_si_create({len(expr.entries)});")
             for entry in expr.entries:
+                key_type = self._infer_expr_type(entry.key)
+                value_type = self._infer_expr_type(entry.value)
+                if key_type != "str" or value_type != "int":
+                    raise KolError(
+                        "map literals currently require string keys and integer values",
+                        entry.location or expr.location,
+                    )
                 k_c = self._gen_expr(entry.key)
+                if self._is_borrowed_expr(entry.key):
+                    k_c = self._value_clone_expr(k_c, "str")
                 v_c = self._gen_expr(entry.value)
+                # kol_map_si_set takes ownership of the key, and drops a
+                # duplicate incoming key when it replaces an existing value.
                 self._emit(f"kol_map_si_set(&{map_var}, {k_c}, {v_c});")
             return map_var
 
