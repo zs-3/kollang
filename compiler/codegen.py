@@ -695,6 +695,8 @@ class Codegen:
         elif isinstance(program, ScriptProgram):
             all_nodes = program.statements
 
+        self._prepare_concurrent_global_access(all_nodes)
+
         # Pre-pass: collect consts, types, enums, functions
         for decl in all_nodes:
             if isinstance(decl, VarDecl) and decl.is_const:
