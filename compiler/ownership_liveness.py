@@ -77,6 +77,22 @@ class OwnershipLiveness:
         return names
 
     @classmethod
+    def _pattern_binding_names(cls, pattern: ASTNode) -> Set[str]:
+        names: Set[str] = set()
+        if isinstance(pattern, Ident):
+            if pattern.name != "_":
+                names.add(pattern.name)
+        elif isinstance(pattern, CallExpr):
+            # The callee is the enum variant, not a binding; its payload
+            # identifiers are the names introduced by this match arm.
+            for argument in pattern.args:
+                if isinstance(argument, Ident) and argument.name != "_":
+                    names.add(argument.name)
+                else:
+                    names.update(cls._pattern_binding_names(argument))
+        return names
+
+    @classmethod
     def _declared_names(cls, nodes: Iterable[ASTNode]) -> Set[str]:
         """Collect bindings introduced inside a branch, excluding nested callables.
 
@@ -125,8 +141,14 @@ class OwnershipLiveness:
             visit(node)
         return declared
 
-    def _analyze_branches(self, branches: List[List[ASTNode]], live: Set[str], in_loop: bool):
-        """Analyze branches and allow moves only for values consumed on every path."""
+    def _analyze_branches(
+        self,
+        branches: List[List[ASTNode]],
+        live: Set[str],
+        in_loop: bool,
+        branch_bindings: Optional[List[Set[str]]] = None,
+    ):
+        """Analyze branch moves without conflating same-named local bindings."""
         branch_live = set()
         branch_last_ids = []
         branch_last_names = []
@@ -135,18 +157,28 @@ class OwnershipLiveness:
             list(branch) if isinstance(branch, (list, tuple)) else [branch]
             for branch in branches
         ]
+        declared_by_branch = []
+        for index, branch in enumerate(normalized):
+            names = self._declared_names(branch)
+            if branch_bindings is not None and index < len(branch_bindings):
+                names.update(branch_bindings[index])
+            declared_by_branch.append(names)
+        # If any arm introduces a same-spelled binding, a read with that name
+        # in another arm may refer to a different owner. Do not use those reads
+        # as branch-join evidence for moving an outer owner. This is deliberately
+        # conservative; arm-local values still receive ordinary scope cleanup.
+        ambiguous_names = set().union(*declared_by_branch) if declared_by_branch else set()
+
         for branch in normalized:
             before = set(self.last_uses)
             branch_result = self._block(branch, live, in_loop)
-            # Child scopes may declare an identically named local. Such a
-            # declaration does not overwrite the outer binding after the
-            # branch, so preserve it and forbid branch-local reads from being
-            # treated as moves of that outer owner.
-            shadowed_outer = self._declared_names(branch) & live
-            branch_live |= branch_result | shadowed_outer
+            branch_live |= branch_result | (live & ambiguous_names)
             added = self.last_uses - before
             names = self._ident_names_for_ids(branch, added)
-            disallowed = {node_id for node_id, name in names.items() if name in shadowed_outer}
+            disallowed = {
+                node_id for node_id, name in names.items()
+                if name in ambiguous_names
+            }
             if disallowed:
                 self.last_uses.difference_update(disallowed)
             accepted_ids = added - disallowed
@@ -245,6 +277,7 @@ class OwnershipLiveness:
 
         if isinstance(stmt, MatchStmt):
             branches = [arm.body for arm in stmt.arms]
+            branch_bindings = [self._pattern_binding_names(arm.pattern) for arm in stmt.arms]
             has_unguarded_wildcard = any(
                 isinstance(arm.pattern, Ident) and arm.pattern.name == "_" and arm.guard is None
                 for arm in stmt.arms
@@ -254,14 +287,19 @@ class OwnershipLiveness:
             # arms can never cause a destructive move.
             if not has_unguarded_wildcard:
                 branches.append([])
-            branch_live = self._analyze_branches(branches, live, in_loop)
+            branch_live = self._analyze_branches(
+                branches, live, in_loop, branch_bindings=branch_bindings
+            )
             for arm in reversed(stmt.arms):
                 branch_live = self._expr(arm.guard, branch_live, in_loop)
             return self._expr(stmt.expr, branch_live, in_loop)
 
         if isinstance(stmt, SelectStmt):
             branches = [arm.body for arm in stmt.arms]
-            branch_live = self._analyze_branches(branches, live, in_loop)
+            branch_bindings = [set(arm.names) for arm in stmt.arms]
+            branch_live = self._analyze_branches(
+                branches, live, in_loop, branch_bindings=branch_bindings
+            )
             for arm in reversed(stmt.arms):
                 branch_live = self._expr(arm.value, branch_live, in_loop)
                 branch_live = self._expr(arm.channel, branch_live, in_loop)
