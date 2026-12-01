@@ -1623,5 +1623,25 @@ end
             codegen._gen_statement(statement)
 
 
+    def test_owned_outer_string_is_not_moved_before_shadowing_branches(self):
+        code = self.compile_source("""fn main()
+    let value = "outer owner remains live after branch"
+    let moved = value
+    if true
+        let value = "then branch local shadow"
+        print(value)
+    else
+        let value = "else branch local shadow"
+        print(value)
+    end
+    print(value)
+    print(moved)
+end
+""")
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertIn("kol_str_drop(_kol_value)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
