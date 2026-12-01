@@ -2264,10 +2264,21 @@ class Codegen:
         if len(call.args) > len(decl.params):
             raise KolError(f"task '{name}' takes {len(decl.params)} argument(s) but {len(call.args)} were given", expr.location)
 
-        self.uses_conc = True
-        self._ensure_task_wrapper(name)
         keys = [self._tkey(p.type_annot) if p.type_annot else "int" for p in decl.params]
         ret_key = self.func_ret_types.get(name, "void")
+        for param, key in zip(decl.params, keys):
+            if not self.ownership_planner.is_sendable_key(key):
+                raise KolError(
+                    f"task '{name}' parameter '{param.name}' is not sendable; raw pointers and opaque foreign values are local-only",
+                    param.location or expr.location,
+                )
+        if ret_key != "void" and not self.ownership_planner.is_sendable_key(ret_key):
+            raise KolError(
+                f"task '{name}' return type is not sendable; raw pointers and opaque foreign values cannot cross task boundaries",
+                decl.location or expr.location,
+            )
+        self.uses_conc = True
+        self._ensure_task_wrapper(name)
         res_size = "0" if ret_key == "void" else f"sizeof({self._ctype_of_key(ret_key)})"
 
         # Evaluate the arguments first: they may emit statements of their own.
@@ -3039,8 +3050,13 @@ class Codegen:
             return f"{callee_name}({', '.join(arg_strs)})"
 
         if isinstance(expr, ChannelExpr):
-            self.uses_conc = True
             key = self._tkey(expr.elem_type)
+            if not self.ownership_planner.is_sendable_key(key):
+                raise KolError(
+                    "channel element type is not sendable; raw pointers and opaque foreign values are local-only",
+                    expr.location,
+                )
+            self.uses_conc = True
             ct = self._ctype_of_key(key)
             if expr.capacity is None:
                 cap = "1"
