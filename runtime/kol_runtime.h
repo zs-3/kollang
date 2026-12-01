@@ -1097,10 +1097,10 @@ typedef struct {
 } KolMap_si;
 
 static inline KolMap_si kol_map_si_create(size_t num_buckets) {
-    KolMap_si m;
+    KolMap_si m = {0};
     m.num_buckets = num_buckets > 0 ? num_buckets : 16;
     m.buckets = (KolMapEntry_si**)calloc(m.num_buckets, sizeof(KolMapEntry_si*));
-    m.count = 0;
+    if (!m.buckets) kol_rt_panic("out of memory creating map");
     return m;
 }
 
@@ -1113,23 +1113,56 @@ static inline uint32_t kol_hash_str(KolStr s) {
     return hash;
 }
 
+/* Takes ownership of key. If a key already exists, the incoming key
+ * is discarded and the old owned key remains in the map. */
 static inline void kol_map_si_set(KolMap_si* m, KolStr key, int64_t val) {
+    if (!m || !m->buckets || m->num_buckets == 0)
+        kol_rt_panic("map set requires an initialized map");
     uint32_t hash = kol_hash_str(key);
     size_t bucket = hash % m->num_buckets;
     KolMapEntry_si* e = m->buckets[bucket];
     while (e) {
         if (kol_str_eq(e->key, key)) {
             e->val = val;
+            kol_str_drop(key);
             return;
         }
         e = e->next;
     }
     KolMapEntry_si* new_e = (KolMapEntry_si*)malloc(sizeof(KolMapEntry_si));
+    if (!new_e) kol_rt_panic("out of memory inserting map entry");
     new_e->key = key;
     new_e->val = val;
     new_e->next = m->buckets[bucket];
     m->buckets[bucket] = new_e;
     m->count++;
+}
+
+static inline void kol_map_si_drop(KolMap_si* m) {
+    if (!m) return;
+    if (m->buckets) {
+        for (size_t i = 0; i < m->num_buckets; ++i) {
+            KolMapEntry_si* entry = m->buckets[i];
+            while (entry) {
+                KolMapEntry_si* next = entry->next;
+                kol_str_drop(entry->key);
+                free(entry);
+                entry = next;
+            }
+        }
+        free(m->buckets);
+    }
+    *m = (KolMap_si){0};
+}
+
+static inline KolMap_si kol_map_si_clone(const KolMap_si* source) {
+    if (!source || !source->buckets) return kol_map_si_create(0);
+    KolMap_si copy = kol_map_si_create(source->num_buckets);
+    for (size_t i = 0; i < source->num_buckets; ++i) {
+        for (KolMapEntry_si* entry = source->buckets[i]; entry; entry = entry->next)
+            kol_map_si_set(&copy, kol_str_clone(entry->key), entry->val);
+    }
+    return copy;
 }
 
 static inline int64_t kol_map_si_get(KolMap_si* m, KolStr key) {
