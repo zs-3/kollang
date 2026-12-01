@@ -121,6 +121,8 @@ class Codegen:
             return f"weak_{inner}"
         if n == "list":
             return f"list_{self._tkey(ta.generic_args[0])}" if ta.generic_args else "list_int"
+        if n == "map":
+            return "KolMap_si"
         return n
 
     def _is_handle_key(self, k: str) -> bool:
@@ -142,6 +144,7 @@ class Codegen:
         if k == "mutex": return "KolMutex*"
         if k == "atomic": return "KolAtomic*"
         if k.startswith("list") or k == "kol_array_t": return "kol_array_t"
+        if k in ("map", "KolMap_si"): return "KolMap_si"
         return k
 
     @staticmethod
@@ -2018,7 +2021,7 @@ class Codegen:
             layout = self.ownership_planner.layout_key(type_key)
             if layout.kind != "opaque":
                 return layout.owns_resources
-        if type_key == "str" or self._is_handle_key(type_key) or type_key == "list" or type_key.startswith("list_"):
+        if type_key in ("str", "KolMap_si", "map") or self._is_handle_key(type_key) or type_key == "list" or type_key.startswith("list_"):
             return True
         seen = set() if seen is None else seen
         if type_key in seen:
@@ -2037,6 +2040,8 @@ class Codegen:
     def _value_clone_expr(self, value_expr: str, type_key: str) -> str:
         if self._is_weak_key(type_key):
             return f"kol_weak_clone({value_expr})"
+        if type_key in ("KolMap_si", "map"):
+            return f"kol_map_si_clone(&({value_expr}))"
         if type_key == "str":
             return f"kol_str_clone({value_expr})"
         if self._is_handle_key(type_key):
@@ -2058,6 +2063,8 @@ class Codegen:
     def _drop_owned_value(self, value_expr: str, type_key: str) -> List[str]:
         if self._is_weak_key(type_key):
             return [f"kol_weak_drop_value({value_expr});"]
+        if type_key in ("KolMap_si", "map"):
+            return [f"kol_map_si_drop(&({value_expr}));"]
         if type_key == "str":
             return [f"kol_str_drop({value_expr});"]
         if self._is_handle_key(type_key):
@@ -2139,6 +2146,8 @@ class Codegen:
             pass
         elif self._is_weak_key(type_key):
             pass
+        elif type_key in ("KolMap_si", "map"):
+            pass
         elif self._is_handle_key(type_key):
             pass
         elif type_key == "list" or type_key.startswith("list_"):
@@ -2161,6 +2170,9 @@ class Codegen:
         elif self._is_weak_key(type_key):
             clone_body = "*(KolWeak*)dst = kol_weak_clone(*(const KolWeak*)src);"
             drop_body = "kol_weak_drop_value(*(KolWeak*)value);"
+        elif type_key in ("KolMap_si", "map"):
+            clone_body = "*(KolMap_si*)dst = kol_map_si_clone((const KolMap_si*)src);"
+            drop_body = "kol_map_si_drop((KolMap_si*)value);"
         elif self._is_handle_key(type_key):
             clone_body = f"{c_type} item = *({c_type} const*)src; kol_obj_retain(item); *({c_type}*)dst = item;"
             drop_body = f"kol_obj_release(*({c_type}*)value);"
@@ -2221,7 +2233,7 @@ class Codegen:
         """Clone borrowed values before transferring them to another owner."""
         if not borrowed:
             return []
-        if key == "str" or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys or self._is_weak_key(key):
+        if key in ("str", "KolMap_si", "map") or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys or self._is_weak_key(key):
             return [f"{ref} = {self._value_clone_expr(ref, key)};"]
         if self._is_handle_key(key):
             return [f"kol_obj_retain({ref});"]
