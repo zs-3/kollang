@@ -448,5 +448,21 @@ end
         self.assertNotIn("kol_str_clone(_kol_name)", code)
 
 
+    def test_last_use_transfers_owned_argument_to_spawned_task(self):
+        code = self.compile_source("""task fn echo(value: str) -> str
+    return value
+end
+
+fn main()
+    let payload = "owned payload sent across task boundary"
+    let future = spawn echo(payload)
+    print(await future)
+end
+""")
+        self.assertIn("_KolTaskArgs_echo", code)
+        self.assertIn("_kol_payload = (KolStr){0};", code)
+        self.assertNotIn("kol_str_clone(_kol_payload)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
