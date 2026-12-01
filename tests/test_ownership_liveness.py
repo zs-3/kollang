@@ -39,7 +39,9 @@ class OwnershipLivenessTests(unittest.TestCase):
             ReturnStmt(value=Ident(name="value")),
         ])
         self.assertNotIn(id(candidate), result)
-        self.assertIn(id(branch_read), result)
+        # This branch cannot move a value still needed on the fall-through path.
+        # ReturnStmt has its own ownership-transfer cleanup lowering.
+        self.assertNotIn(id(branch_read), result)
 
     def test_conditional_move_requires_consumption_on_every_path(self):
         branch_read = Ident(name="value")
