@@ -1063,5 +1063,30 @@ end
 
 
 
+
+    def test_optional_string_payload_clones_borrowed_values_and_drops_owned_wrappers(self):
+        code = self.compile_source("""fn maybe_label(found: bool) -> str?
+    if found
+        return "a long optional string payload"
+    end
+    return none
+end
+
+fn main()
+    let present = maybe_label(true)
+    let extracted = present or "a long borrowed fallback"
+    let fallback = maybe_label(false) or "a long direct fallback"
+    print(extracted)
+    print(fallback)
+end
+""")
+        self.assertIn("kol_opt_str_clone(_kol_present)", code)
+        self.assertIn("kol_opt_str_drop(&_kol_present)", code)
+        self.assertIn("kol_opt_str_drop(&_kol_opt_", code)
+        self.assertIn("KolStr _kol_extracted", code)
+        self.assertIn("KolStr _kol_fallback", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
