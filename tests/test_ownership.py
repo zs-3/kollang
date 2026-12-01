@@ -1,6 +1,10 @@
 import unittest
 
-from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt, SystemBlock, Ident
+from compiler.ast_nodes import (
+    EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt,
+    SystemBlock, Ident, MultiAssignStmt, LambdaExpr, WhenStmt, ReturnStmt,
+    BoolLit,
+)
 from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, ConcurrencyTier, choose_store_action
 from compiler.lexer import Lexer
 from compiler.parser import Parser
@@ -1494,6 +1498,56 @@ end
         codegen.branch_move_entry_stack.append({"value"})
         with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
             codegen._gen_expr(branch_read)
+
+
+    def test_arena_rejects_pointer_return_from_when_branch(self):
+        source = """fn main()
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+        end
+        when RELEASE
+            return buffer
+        else
+            print("no escape")
+        end
+    end arena scratch
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        arena = ast.declarations[0].body[0]
+        with self.assertRaisesRegex(KolError, "arena-owned pointers cannot be returned"):
+            Codegen("ownership_test.kol")._validate_arena_escapes(arena.body, set())
+
+    def test_arena_rejects_pointer_alias_via_multi_assignment(self):
+        source = """fn main()
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+        end
+    end arena scratch
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        arena = ast.declarations[0].body[0]
+        arena.body.append(MultiAssignStmt(names=["alias"], value=Ident(name="buffer")))
+        with self.assertRaisesRegex(KolError, "multi-assignment"):
+            Codegen("ownership_test.kol")._validate_arena_escapes(arena.body, set())
+
+    def test_arena_rejects_closure_capture_of_region_pointer(self):
+        source = """fn main()
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+        end
+    end arena scratch
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        arena = ast.declarations[0].body[0]
+        arena.body.append(LambdaExpr(params=["unused"], body=Ident(name="buffer")))
+        with self.assertRaisesRegex(KolError, "closures cannot capture arena-owned pointers"):
+            Codegen("ownership_test.kol")._validate_arena_escapes(arena.body, set())
 
 
 if __name__ == "__main__":
