@@ -62,6 +62,7 @@ class Codegen:
         self.loop_scope_depths: List[int] = []
         self.loop_arena_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
+        self.branch_alternative_expr_ids: Set[int] = set()
         self.moved_owned_vars: Set[str] = set()
         self.fallible_result_context: int = 0
         self.ownership_planner = OwnershipPlanner()
@@ -620,7 +621,9 @@ class Codegen:
                 self._push_scope()
                 main_statements = [stmt for stmt in node.statements
                                    if not isinstance(stmt, (TypeDecl, EnumDecl, InterfaceDecl, UseStmt, FunctionDecl, TestBlock))]
-                self.last_use_expr_ids = OwnershipLiveness().analyze(main_statements)
+                liveness = OwnershipLiveness()
+                self.last_use_expr_ids = liveness.analyze(main_statements)
+                self.branch_alternative_expr_ids = set(liveness.branch_alternative_uses)
                 self.moved_owned_vars = set()
                 for stmt in main_statements:
                     self._gen_statement(stmt)
@@ -1959,8 +1962,11 @@ class Codegen:
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
         saved_last_uses = self.last_use_expr_ids
+        saved_branch_alternatives = self.branch_alternative_expr_ids
         saved_moved_vars = self.moved_owned_vars
-        self.last_use_expr_ids = OwnershipLiveness().analyze(decl.body)
+        liveness = OwnershipLiveness()
+        self.last_use_expr_ids = liveness.analyze(decl.body)
+        self.branch_alternative_expr_ids = set(liveness.branch_alternative_uses)
         self.moved_owned_vars = set()
         saved_fn_fallible = self.cur_fn_fallible
         saved_fallible_return_key = self.current_fallible_return_key
@@ -2051,6 +2057,7 @@ class Codegen:
         self.cur_fn_fallible = saved_fn_fallible
         self.current_fallible_return_key = saved_fallible_return_key
         self.last_use_expr_ids = saved_last_uses
+        self.branch_alternative_expr_ids = saved_branch_alternatives
         self.moved_owned_vars = saved_moved_vars
 
         self.indent_level -= 1
@@ -2864,7 +2871,7 @@ class Codegen:
                 type_key = self.var_types[expr.name]
                 if (expr.name in self.moved_owned_vars
                         and self._owns_value(type_key)
-                        and not self._is_last_use(expr)):
+                        and id(expr) not in self.branch_alternative_expr_ids):
                     raise KolError(
                         f"use of moved value '{expr.name}'",
                         expr.location,
