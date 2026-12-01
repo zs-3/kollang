@@ -1668,14 +1668,17 @@ class Codegen:
 
         self.var_types[decl.name] = type_key
         self.moved_owned_vars.discard(decl.name)
-        if self.scope_stack and not global_scope:
-            self.scope_stack[-1].append((decl.name, type_key))
         safe_decl_name = self._safe_c_name(decl.name)
+
+        def register_initialized_local():
+            if self.scope_stack and not global_scope:
+                self.scope_stack[-1].append((decl.name, type_key))
 
         if decl.value:
             if isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, FieldAccess) and isinstance(decl.value.callee.target, Ident) and f"{decl.value.callee.target.name}_{decl.value.callee.field_name}" in self.struct_fields:
                 struct_name = f"{decl.value.callee.target.name}_{decl.value.callee.field_name}"
                 self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
+                register_initialized_local()
                 field_keys = dict(self.struct_field_keys.get(struct_name, []))
                 assignments = decl.value.named_args if decl.value.named_args else [
                     (self.struct_fields[struct_name][i][0], arg) for i, arg in enumerate(decl.value.args)
@@ -1695,6 +1698,7 @@ class Codegen:
             elif isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, Ident) and decl.value.callee.name in self.struct_fields:
                 struct_name = decl.value.callee.name
                 self._emit(f"{struct_name} {safe_decl_name} = {{0}};")
+                register_initialized_local()
                 field_keys = dict(self.struct_field_keys.get(struct_name, []))
                 assignments = decl.value.named_args if decl.value.named_args else [
                     (self.struct_fields[struct_name][i][0], arg) for i, arg in enumerate(decl.value.args)
@@ -1720,10 +1724,15 @@ class Codegen:
                 if self._is_borrowed_expr(decl.value) and self._owns_value(type_key) and not move_source:
                     val_str = self._value_clone_expr(val_str, type_key)
                 self._emit(f"{type_str} {safe_decl_name} = {val_str};")
+                register_initialized_local()
                 if move_source:
                     self._zero_moved_source(decl.value.name, type_key)
         elif type_str == "kol_array_t":
             self._emit(f"{type_str} {safe_decl_name} = {{0}};")
+            register_initialized_local()
+        elif self._owns_value(type_key):
+            self._emit(f"{type_str} {safe_decl_name} = {{0}};")
+            register_initialized_local()
         else:
             self._emit(f"{type_str} {safe_decl_name};")
 
