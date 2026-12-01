@@ -782,6 +782,131 @@ class Codegen:
                 if expr_c:
                     self._emit(f"{expr_c};")
 
+    @staticmethod
+    def _walk_ast_nodes(node):
+        if isinstance(node, ASTNode):
+            yield node
+            for value in vars(node).values():
+                if isinstance(value, ASTNode):
+                    yield from Codegen._walk_ast_nodes(value)
+                elif isinstance(value, (list, tuple)):
+                    for child in value:
+                        if isinstance(child, ASTNode):
+                            yield from Codegen._walk_ast_nodes(child)
+
+    @classmethod
+    def _arena_expr_uses(cls, node, names: Set[str]) -> bool:
+        return any(isinstance(child, Ident) and child.name in names
+                   for child in cls._walk_ast_nodes(node))
+
+    @staticmethod
+    def _is_mem_call(node, methods: Set[str]) -> bool:
+        return (
+            isinstance(node, CallExpr)
+            and isinstance(node.callee, FieldAccess)
+            and isinstance(node.callee.target, Ident)
+            and node.callee.target.name == "mem"
+            and node.callee.field_name in methods
+        )
+
+    @classmethod
+    def _arena_expr_has_allocation(cls, node) -> bool:
+        return any(cls._is_mem_call(child, {"alloc", "realloc"})
+                   for child in cls._walk_ast_nodes(node))
+
+    def _validate_arena_escapes(self, statements: List[ASTNode], outer_names: Set[str]):
+        """Reject obvious escapes of pointers allocated in a lexical arena."""
+        tainted: Set[str] = set()
+
+        def check_expression(expr, statement):
+            if not self._arena_expr_uses(expr, tainted):
+                return
+            for child in self._walk_ast_nodes(expr):
+                if isinstance(child, CallExpr):
+                    if self._is_mem_call(child, {"free", "set", "copy"}):
+                        continue
+                    raise KolError(
+                        "arena-owned pointers cannot be passed to calls that may outlive the arena",
+                        getattr(statement, "location", None),
+                    )
+
+        def visit(block):
+            for item in block:
+                if isinstance(item, VarDecl):
+                    value = item.value
+                    direct_alloc = self._is_mem_call(value, {"alloc"})
+                    if self._arena_expr_has_allocation(value) and not direct_alloc:
+                        raise KolError(
+                            "assign arena allocations directly to a local pointer before using them",
+                            item.location,
+                        )
+                    if direct_alloc:
+                        tainted.add(item.name)
+                    elif isinstance(value, Ident) and value.name in tainted:
+                        tainted.add(item.name)
+                    elif self._arena_expr_uses(value, tainted):
+                        raise KolError("arena-owned pointers cannot be stored in aggregates", item.location)
+
+                elif isinstance(item, Assignment):
+                    uses_region = self._arena_expr_uses(item.value, tainted)
+                    allocates = self._is_mem_call(item.value, {"alloc"})
+                    if self._arena_expr_has_allocation(item.value) and not allocates:
+                        raise KolError("arena allocation cannot be embedded in another value", item.location)
+                    if uses_region or allocates:
+                        if not isinstance(item.target, Ident) or item.target.name in outer_names:
+                            raise KolError(
+                                "arena-owned pointers cannot be assigned outside their arena scope",
+                                item.location,
+                            )
+                        if allocates or (isinstance(item.value, Ident) and item.value.name in tainted):
+                            tainted.add(item.target.name)
+                        else:
+                            raise KolError("arena-owned pointers cannot be stored in aggregates", item.location)
+
+                elif isinstance(item, ReturnStmt):
+                    if self._arena_expr_uses(item.value, tainted) or self._arena_expr_has_allocation(item.value):
+                        raise KolError("arena-owned pointers cannot be returned from their arena scope", item.location)
+
+                elif isinstance(item, DeferStmt):
+                    if self._arena_expr_uses(item.call, tainted):
+                        if not self._is_mem_call(item.call, {"free", "set", "copy"}):
+                            raise KolError("deferred calls cannot capture arena-owned pointers", item.location)
+
+                elif isinstance(item, CallExpr):
+                    if self._arena_expr_uses(item, tainted):
+                        if not self._is_mem_call(item, {"free", "set", "copy"}):
+                            raise KolError(
+                                "arena-owned pointers cannot be passed to escaping calls",
+                                item.location,
+                            )
+
+                elif isinstance(item, IfStmt):
+                    visit(item.then_branch)
+                    for _condition, branch in item.elif_branches:
+                        visit(branch)
+                    if item.else_branch is not None:
+                        visit(item.else_branch)
+
+                elif isinstance(item, (ForStmt, WhileStmt, LoopStmt)):
+                    visit(item.body)
+
+                elif isinstance(item, MatchStmt):
+                    for arm in item.arms:
+                        visit([arm.body])
+
+                elif isinstance(item, SelectStmt):
+                    for arm in item.arms:
+                        if self._arena_expr_uses(arm.value, tainted):
+                            raise KolError("arena-owned pointers cannot be sent through channels", arm.location)
+                        visit(arm.body)
+
+                elif isinstance(item, ArenaStmt):
+                    # A nested region gets its own lexical escape validation.
+                    self._validate_arena_escapes(item.body, outer_names | set(tainted))
+
+                else:
+                    check_expression(item, item)
+
     def _gen_statement(self, stmt: ASTNode, current_fn_fallible: bool = False, current_fn_optional: bool = False, opt_ret_kind: str = "int", is_return: bool = False):
         if isinstance(stmt, VarDecl):
             self._gen_var_decl(stmt)
@@ -869,6 +994,7 @@ class Codegen:
             if self.defer_stack:
                 self.defer_stack[-1].append(stmt)
         elif isinstance(stmt, ArenaStmt):
+            self._validate_arena_escapes(stmt.body, set(self.var_types))
             arena_var = self._temp_var(f"arena_{stmt.name}")
             self._emit(f"KolArena {arena_var};")
             self._emit(f"kol_arena_init(&{arena_var}, 4096);")
