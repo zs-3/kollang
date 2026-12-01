@@ -60,6 +60,7 @@ class Codegen:
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
         self.scope_var_type_stack: List[Dict[str, str]] = []
         self.scope_moved_state_stack: List[Set[str]] = []
+        self.scope_binding_names_stack: List[Set[str]] = []
         self.active_arena_vars: List[str] = []
         self.loop_scope_depths: List[int] = []
         self.loop_arena_depths: List[int] = []
@@ -78,13 +79,23 @@ class Codegen:
         self.scope_stack.append([])
         self.scope_var_type_stack.append(dict(self.var_types))
         self.scope_moved_state_stack.append(set(self.moved_owned_vars))
+        self.scope_binding_names_stack.append(set())
+
+    def _register_scope_binding(self, name: str):
+        if self.scope_binding_names_stack:
+            self.scope_binding_names_stack[-1].add(name)
 
     def _restore_scope_bindings(self, scope_vars: List[Tuple[str, str]]):
-        # moved_owned_vars is keyed by source spelling, so a local that shadows
-        # an outer binding must restore the outer binding's moved state at scope
-        # exit. Moves of non-shadowed outer bindings intentionally survive.
+        # moved_owned_vars is keyed by source spelling, so any local binding
+        # (including a borrowed loop/pattern binding with no destructor) that
+        # shadows an outer name must restore the outer moved state at scope exit.
         entry_moved = self.scope_moved_state_stack.pop() if self.scope_moved_state_stack else set()
-        for name in {var_name for var_name, _type_key in scope_vars}:
+        binding_names = (
+            self.scope_binding_names_stack.pop()
+            if self.scope_binding_names_stack else
+            {var_name for var_name, _type_key in scope_vars}
+        )
+        for name in binding_names:
             if name in entry_moved:
                 self.moved_owned_vars.add(name)
             else:
@@ -1374,6 +1385,7 @@ class Codegen:
                                             if f_info.type_annot.name == "float": ft = "double"
                                             elif f_info.type_annot.name == "str": ft = "KolStr"
                                         self.var_types[arg_expr.name] = f_info.type_annot.name if f_info.type_annot else "int"
+                                        self._register_scope_binding(arg_expr.name)
                                         safe_bind = self._safe_c_name(arg_expr.name)
                                         self._emit(f"{ft} {safe_bind} = {val_var}.data.{var_name}.{f_info.name};")
                             if is_return:
@@ -1496,6 +1508,7 @@ class Codegen:
                 self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
                 self.var_types[v] = "int"
+                self._register_scope_binding(v)
                 for s in stmt.body:
                     self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
@@ -1522,9 +1535,11 @@ class Codegen:
                 self._push_scope()
                 if stmt.index_var:
                     self.var_types[stmt.index_var] = "int"
+                    self._register_scope_binding(stmt.index_var)
                     self._emit(f"int64_t {self._safe_c_name(stmt.index_var)} = {counter};")
                 self._emit(f"{counter}++;")
                 self.var_types[stmt.var_name] = elem_key
+                self._register_scope_binding(stmt.var_name)
                 self._emit(f"{elem_ct} {self._safe_c_name(stmt.var_name)} = {tmp};")
                 # A channel receive transfers the queued owner to this
                 # iteration. Any resource-bearing element must be released when
@@ -1592,8 +1607,10 @@ class Codegen:
                 self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
                 self.var_types[elem_v] = elem_type_key
+                self._register_scope_binding(elem_v)
                 if stmt.index_var:
                     self.var_types[stmt.index_var] = "int"
+                    self._register_scope_binding(stmt.index_var)
                     idx_safe = self._safe_c_name(stmt.index_var)
                     self._emit(f"int64_t {idx_safe} = (int64_t){idx_c};")
 
@@ -1795,6 +1812,7 @@ class Codegen:
                 val = self._emit_future_value(fut, ret_key, True)
                 self.var_types[var_name] = ret_key
                 safe_var = self._safe_c_name(var_name)
+                self._register_scope_binding(var_name)
                 if ret_key == "void":
                     self._emit(f"int64_t {safe_var} = 0;")
                 else:
@@ -2034,6 +2052,7 @@ class Codegen:
         def register_initialized_local():
             if self.scope_stack and not global_scope:
                 self.scope_stack[-1].append((decl.name, type_key))
+                self._register_scope_binding(decl.name)
 
         if decl.value:
             if isinstance(decl.value, CallExpr) and isinstance(decl.value.callee, FieldAccess) and isinstance(decl.value.callee.target, Ident) and f"{decl.value.callee.target.name}_{decl.value.callee.field_name}" in self.struct_fields:
@@ -2955,11 +2974,13 @@ class Codegen:
                 ct, elem_key = next((c, k) for i, c, k in comm if i == idx)
                 v = arm.names[0]
                 self.var_types[v] = elem_key
+                self._register_scope_binding(v)
                 self._emit(f"{ct} {self._safe_c_name(v)} = {sid}_v{idx};")
                 if self._owns_value(elem_key):
                     self.scope_stack[-1].append((v, elem_key))
                 if len(arm.names) > 1:
                     self.var_types[arm.names[1]] = "bool"
+                    self._register_scope_binding(arm.names[1])
                     self._emit(f"bool {self._safe_c_name(arm.names[1])} = {sid}_ok{idx};")
             elif arm.kind == "receive":
                 _ct, elem_key = next((c, k) for i, c, k in comm if i == idx)
