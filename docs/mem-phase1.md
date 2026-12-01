@@ -1,78 +1,61 @@
-# Kol compile-time ownership and ARC removal
+# Kol compile-time ownership and memory management
 
-This is the implementation contract recovered from the original memory-model plan. The goal is not merely to replace one runtime reference counter with another: Kol should decide ownership in the compiler, generate deterministic clone/drop operations, and keep runtime reference counting only for explicitly shared concurrency objects.
+This file records the design contract and implementation status for the memory-model overhaul. The aim is to eliminate implicit ARC for ordinary values and make ownership decisions visible to the compiler, while keeping runtime reference counting only for explicit shared concurrency objects.
 
-## Intended ownership model
-
-### Ownership atoms and liveness
-
-The compiler lowers expressions into ownership-aware atoms:
+## Ownership model
 
 - **Owned**: fresh allocations/results, explicit clones, and values transferred into a new owner.
-- **Borrowed**: reads of a local, parameter, field, or element while another owner remains responsible for it.
+- **Borrowed**: reads of locals, parameters, fields, or elements while another owner remains responsible.
 - Locals own their values and receive cleanup at lexical scope exit.
-- Parameters are borrowed by default. A function must clone/retain a borrowed parameter when it stores it in an owning field/container or returns it.
-- Stores evaluate the RHS first. A borrowed RHS is cloned before the old destination is dropped; then the new owned value is installed. This order protects self-assignment and aliases.
-- A backwards liveness pass moves an owned local on its final reachable use. If the value remains live, codegen clones it instead. Branch joins are conservative; repeated loop reads cannot be treated as a one-time move.
-- Returning a local transfers its ownership; returning a borrowed field/element creates an owned return value.
-- Compiler-created expression temporaries are dropped at the end of their statement or branch unless consumed by an owning destination or returned.
+- Parameters are borrowed by default. Storing or returning a borrowed value into an owning destination requires clone/retain.
+- A store evaluates its RHS first; it clones a borrowed RHS before dropping the previous destination, then installs the new owner. This protects self-assignment and aliasing.
+- Backwards liveness moves an owned local on its final proven read. Live values clone. Branch joins are conservative; loop reads cannot be treated as a single final use.
+- Returning a local transfers it; returning a borrowed field/element materializes an owned result.
+- Compiler-generated temporaries must be consumed or dropped on every control-flow exit.
 
-### Typed ownership glue
+## Typed clone/drop glue
 
-The compiler emits per-type clone/drop functions:
+- Structs recursively clone/drop resource-bearing fields.
+- Enums operate only on the active payload.
+- Lists use typed element clone/drop callbacks.
+- Recursive layouts use named helper/prototype edges.
+- Trivial values copy; raw pointers do not own pointees.
+- Opaque foreign types require explicit ownership/sendability integration; they must not be silently deep-cloned or sent across tasks.
 
-- Struct glue recursively clones and drops each resource-bearing field.
-- Enum glue operates only on the active payload variant.
-- List clone/drop glue walks elements using generated typed callbacks.
-- Recursive aggregates use prototypes and named helpers to avoid infinite compile-time expansion.
-- Primitive values are trivially copied and need no drop.
-- Raw pointers are unsafe/non-owning and do not imply automatic pointee cleanup.
-- Opaque foreign types cannot be silently deep-cloned; their ownership must be supplied explicitly by an integration.
+## Explicit shared runtime objects
 
-### Shared runtime objects and signed reference counts
+The runtime implementation on `main` already includes:
 
-The original runtime contract specifies a signed 64-bit object header:
+- A signed 64-bit strong count in `KolObj`: positive for live owners, negative for frozen/immortal objects, and zero for destruction.
+- Typed destruction on final strong release.
+- Separate weak counts; weak handles do not keep objects alive but preserve the control allocation, and upgrade acquires a strong reference only while valid.
+- Atomic count operations after multithreading is enabled, and a non-atomic confined fast path.
+- Shared runtime handle types for channels/futures/mutexes/atomics; ordinary strings and local aggregates remain value-owned.
+- No cycle collector. Strong cycles remain a documented leak; use weak edges to break them.
 
-- Positive rc: ordinary owned count, updated non-atomically while confined to its owner thread.
-- Negative rc: frozen/immortal shared value; it is never modified.
-- rc == 0: run the generated typed drop_T, then free the allocation.
-- Each generated drop function releases owned children in reverse field order.
-- Weak references use separate weak bookkeeping and a validity/upgrade check; weak handles do not keep the object alive.
-- There is **no cycle collector**. Strong ownership cycles are documented leaks; use weak edges to break cycles.
+Runtime ownership tests cover final release, weak-upgrade races, freeze, typed channel-buffer destruction/receive transfer, and unawaited future-result cleanup. These tests are not a substitute for the complete application sanitizer sweep.
 
-Strings and ordinary local aggregates are value-owned, not shared ARC values. Reference counting is reserved for explicitly shared runtime/concurrency objects. Runtime changes must not reintroduce string-level ARC.
+## Arenas and task boundaries
 
-### Arenas and concurrency ownership tiers
+- Arena scopes use region allocation/reclamation and emit cleanup for normal exit and loop break/continue.
+- Existing codegen checks reject several obvious pointer escapes (return, outer assignment, aggregate storage, deferred/escaping calls, channel send). This is a conservative syntax/taint check, not yet complete pointer-provenance analysis.
+- The ownership planner classifies Local/Moved/Shared boundary behavior and recursively checks sendability.
+- Spawn and channel operations have transfer/clone and typed-drop lowering. Raw pointers and opaque values are rejected at task/channel boundaries.
+- Full compile-time mutability/shared-access rules, all alias and closure paths, and arena finalizer policy remain incomplete.
 
-Arena allocations use an immortal/arena lifetime representation and are freed as a region. Compile-time checks must reject arena values escaping their region and reject types requiring per-object finalizers from unsupported arena paths.
+## Implementation status
 
-Concurrency has three statically distinguished tiers:
+**Implemented foundations; not yet launch-complete.**
 
-1. **Local** — confined to one task/thread; fast non-atomic ownership.
-2. **Moved** — transferred through spawn, channel, or task result; sender no longer owns the transferred value.
-3. **Shared** — explicitly frozen/shared and accessed through atomic, mutex/rwlock, channel, or future synchronization.
+Current `main` has recursive ownership metadata/glue, value-owned strings, explicit temporary cleanup, last-use move lowering, task/channel ownership support, signed shared-object and weak-reference runtime, arena region cleanup/escape checks, and sendability checks. Regression coverage and CI are active.
 
-The compiler must reject invalid cross-tier ownership and unsafe shared mutation rather than relying on runtime reference-count races.
+## Required launch gates
 
-## Current implementation on main
+1. Complete flow-sensitive ownership diagnostics for moved-from use, borrow escape, ownership joins, closure/defer capture, and unsupported lifetime conversions.
+2. Audit every AST operation and every early/error/optional/fallible exit for exactly-once cleanup or transfer.
+3. Complete arena provenance and resource-finalizer rules, including nested regions and aliases.
+4. Enforce Local/Moved/Shared and safe mutation rules consistently across spawn, channels, futures, freeze, and all shared handles.
+5. Fix confirmed legacy memory defects; run a strict ASan/TSan gate on focused ownership regressions and all confirmed reproducers. Keep the historical baseline reporter separate and non-blocking only for explicitly catalogued legacy cases.
+6. Verify functional and standard-library suites, supported backend parity, platform builds, and benchmarks.
 
-Implemented and passing CI at the latest verified baseline:
-
-- Recursive type ownership metadata.
-- Generated field-wise clone/drop glue for structs and payload enums.
-- Recursive list clone/drop callbacks.
-- Strings use deep kol_str_clone and explicit kol_str_drop; their heap representation no longer has a reference count.
-- Fresh owned call/method/loop temporaries have targeted cleanup coverage.
-- Backwards local liveness analysis is connected to codegen for last-use moves in local initialization and local assignment. Branch joins are conservative, loop reads are not move candidates, and moved-from locals are zeroed so lexical cleanup cannot double-drop them.
-- Regression tests cover these transfers and clone fallback.
-
-This is still an incremental implementation, not the finished static checker. Ownership moves across every aggregate construction, container mutation, returns, tasks, and all control-flow expressions need broader validation. The signed shared-object header, weak references, arena escape analysis, and complete local/moved/shared concurrency checking are not implemented yet. Sanitizer sweeps currently record outcomes but intentionally do not mask the known baseline.
-
-## Milestones and acceptance gates
-
-1. **Value ownership / compiler glue** — clone/drop glue and final-use moves; retain borrowed values on stores/returns; compile-time ownership diagnostics; all expression temporaries accounted for.
-2. **Shared object runtime** — signed header contract, typed destruction, weak references, and tests for local vs frozen/shared object behavior.
-3. **Arena and concurrency tiers** — escape/finalizer checks and static local / moved / shared transfer rules.
-4. **End-to-end correctness** — AOT and eager MIR/JIT paths agree; functional suites pass; ASan has no unexplained leaks/UAF/double frees; TSan has no lifetime/race defects; benchmark changes are recorded against the preserved Phase 0 baseline.
-
-A milestone is complete only when its tests and build gates pass. Never claim that a memory issue is fixed from code inspection alone; verify its specific reproducer and sanitizer result.
+A milestone is complete only when its acceptance tests pass. Never claim a sanitizer defect fixed from code inspection alone; run its reproducer and report the observed result.
