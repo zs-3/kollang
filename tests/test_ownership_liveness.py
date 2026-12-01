@@ -41,6 +41,30 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertNotIn(id(candidate), result)
         self.assertIn(id(branch_read), result)
 
+    def test_conditional_move_requires_consumption_on_every_path(self):
+        branch_read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[VarDecl(name="branch_copy", value=branch_read)],
+                else_branch=[],
+            ),
+        ])
+        self.assertNotIn(id(branch_read), result)
+
+    def test_both_branches_can_each_have_a_final_read(self):
+        then_read = Ident(name="value")
+        else_read = Ident(name="value")
+        result = OwnershipLiveness().analyze([
+            IfStmt(
+                condition=Ident(name="condition"),
+                then_branch=[ReturnStmt(value=then_read)],
+                else_branch=[ReturnStmt(value=else_read)],
+            ),
+        ])
+        self.assertIn(id(then_read), result)
+        self.assertIn(id(else_read), result)
+
     def test_loop_reads_are_not_marked_as_move_candidates(self):
         read = Ident(name="value")
         result = OwnershipLiveness().analyze([
