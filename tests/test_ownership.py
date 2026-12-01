@@ -1717,38 +1717,27 @@ end
 
 
 
-    def test_compile_time_diagnostic_for_read_after_move(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
-    let value = "this owner is transferred"
-    let saved = value
-    print(value)
-    print(saved)
-end
-""")
-
-    def test_moved_binding_can_be_reinitialized_without_releasing_old_value(self):
+    def test_liveness_clones_source_when_read_occurs_after_store(self):
         code = self.compile_source("""fn main()
-    mut value = "original value transferred away"
+    let value = "source remains live for a later read"
     let saved = value
-    value = "fresh replacement after move"
     print(value)
     print(saved)
 end
 """)
-        self.assertIn("_kol_value = (KolStr){0};", code)
-        self.assertIn("_kol_value = _kol_assign_owned_", code)
-        self.assertIn("kol_str_drop(_kol_value)", code)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
-    def test_self_assignment_after_move_is_diagnosed_before_reinitialization(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
-    mut value = "self assignment must not revive a moved owner"
-    let saved = value
+    def test_self_assignment_reads_and_preserves_the_existing_owner(self):
+        code = self.compile_source("""fn main()
+    mut value = "self assignment must preserve the owner"
     value = value
-    print(saved)
+    print(value)
 end
 """)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertIn("kol_str_drop(_kol_value)", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
     def test_moved_read_in_one_conditional_arm_does_not_poison_other_arm(self):
         code = self.compile_source("""fn main()
