@@ -201,8 +201,11 @@ class OwnershipPlanner:
             return True
         if type_key in ("ptr", "any"):
             return False
-        if type_key.startswith(("channel_", "future_", "weak_")) or type_key in ("mutex", "atomic"):
+        if type_key in ("mutex", "atomic"):
             return True
+        if type_key.startswith(("channel_", "future_", "weak_")):
+            inner = type_key.split("_", 1)[1]
+            return self.is_sendable_key(inner, stack)
         if type_key.startswith("list_"):
             return self.is_sendable_key(type_key[5:], stack)
         if type_key in stack:
@@ -223,6 +226,14 @@ class OwnershipPlanner:
         # Unknown/foreign layouts need explicit ownership hooks before they
         # can be moved between execution contexts.
         return False
+
+    def concurrency_tier(self, type_key: str) -> ConcurrencyTier:
+        """Classify the legal boundary model for a type."""
+        if not self.is_sendable_key(type_key):
+            return ConcurrencyTier.LOCAL
+        if type_key.startswith(("channel_", "future_", "weak_")) or type_key in ("mutex", "atomic"):
+            return ConcurrencyTier.SHARED
+        return ConcurrencyTier.MOVED
 
     @staticmethod
     def _annotation_key(annotation: Optional[TypeAnnotation]) -> str:
