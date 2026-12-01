@@ -1,0 +1,23 @@
+type OptionalHolder
+    value: str?
+end
+
+fn echo_optional(value: str?) -> str?
+    return value
+end
+
+fn maybe_label(found: bool) -> str?
+    if found
+        return "a long string stored in an optional field"
+    end
+    return none
+end
+
+fn main()
+    let original: str? = maybe_label(true)
+    let holder = OptionalHolder(value: original)
+    let copied = holder
+    let returned = echo_optional(copied.value)
+    let output = returned or "a long optional fallback"
+    print(output)
+end
