@@ -390,6 +390,19 @@ end
         # The moved-from local must not be dropped at scope exit.
         self.assertNotIn("kol_str_drop(_kol_first)", code)
 
+    def test_branch_only_final_use_keeps_outer_cleanup(self):
+        code = self.compile_source("""fn main()
+    let first = "must survive untouched else path"
+    if true
+        let branch_copy = first
+        print(branch_copy)
+    end
+end
+""")
+        self.assertIn("kol_str_clone(_kol_first)", code)
+        self.assertNotIn("_kol_first = (KolStr){0};", code)
+        self.assertIn("kol_str_drop(_kol_first)", code)
+
     def test_branch_join_prevents_early_move(self):
         code = self.compile_source("""fn main()
     let first = "value needed after branch"
