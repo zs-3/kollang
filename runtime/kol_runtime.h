@@ -660,6 +660,19 @@ static inline KolOptStr kol_opt_str_none(void) {
     KolStr s = kol_str_create("");
     return (KolOptStr){false, s};
 }
+
+/* Optional strings own their payload only when present. */
+static inline KolOptStr kol_opt_str_clone(KolOptStr value) {
+    if (value.has_value) value.value = kol_str_clone(value.value);
+    return value;
+}
+
+static inline void kol_opt_str_drop(KolOptStr* value) {
+    if (!value) return;
+    if (value->has_value) kol_str_drop(value->value);
+    value->has_value = false;
+    value->value = (KolStr){0};
+}
 static inline KolOptFloat kol_opt_float_some(double v) {
     return (KolOptFloat){true, v};
 }
