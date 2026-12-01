@@ -907,6 +907,9 @@ class Codegen:
                             raise KolError("arena-owned pointers cannot be sent through channels", arm.location)
                         visit(arm.body)
 
+                elif isinstance(item, SystemBlock):
+                    visit(item.body)
+
                 elif isinstance(item, ArenaStmt):
                     # A nested region gets its own lexical escape validation.
                     self._validate_arena_escapes(item.body, outer_names | set(tainted))
