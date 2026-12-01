@@ -1,7 +1,7 @@
 import unittest
 
 from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt, SystemBlock
-from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, choose_store_action
+from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, ConcurrencyTier, choose_store_action
 from compiler.lexer import Lexer
 from compiler.parser import Parser
 from compiler.codegen import Codegen
@@ -96,6 +96,37 @@ class OwnershipPlannerTests(unittest.TestCase):
         text_variant = shape.fields[1].layout
         self.assertEqual(text_variant.fields[0].layout.kind, "string")
         self.assertTrue(shape.owns_resources)
+
+    def test_sendability_rejects_raw_and_nested_pointer_layouts(self):
+        pointer_record = TypeDecl(name="PointerRecord", fields=[
+            StructField(name="address", type_annot=ann("ptr")),
+        ])
+        enum = EnumDecl(name="PointerMessage", variants=[
+            EnumVariant(name="Empty"),
+            EnumVariant(name="Pointer", fields=[StructField(name="address", type_annot=ann("ptr"))]),
+        ])
+        planner = OwnershipPlanner([pointer_record], [enum])
+        self.assertFalse(planner.is_sendable_key("ptr"))
+        self.assertFalse(planner.is_sendable_key("list_ptr"))
+        self.assertFalse(planner.is_sendable_key("PointerRecord"))
+        self.assertFalse(planner.is_sendable_key("PointerMessage"))
+        self.assertFalse(planner.is_sendable_key("channel_ptr"))
+        self.assertFalse(planner.is_sendable_key("future_ptr"))
+
+    def test_sendability_allows_recursive_owned_values_and_shared_handles(self):
+        record = TypeDecl(name="SafeRecord", fields=[
+            StructField(name="label", type_annot=ann("str")),
+            StructField(name="items", type_annot=ann("list", ann("int"))),
+            StructField(name="queue", type_annot=ann("channel", ann("str"))),
+        ])
+        planner = OwnershipPlanner([record])
+        self.assertTrue(planner.is_sendable_key("str"))
+        self.assertTrue(planner.is_sendable_key("list_str"))
+        self.assertTrue(planner.is_sendable_key("SafeRecord"))
+        self.assertTrue(planner.is_sendable_key("channel_str"))
+        self.assertEqual(planner.concurrency_tier("ptr"), ConcurrencyTier.LOCAL)
+        self.assertEqual(planner.concurrency_tier("SafeRecord"), ConcurrencyTier.MOVED)
+        self.assertEqual(planner.concurrency_tier("channel_str"), ConcurrencyTier.SHARED)
 
     def test_unknown_types_are_explicitly_opaque(self):
         shape = OwnershipPlanner().layout(ann("ForeignThing"))
@@ -592,6 +623,42 @@ end
 """)
         self.assertIn("KolChannel* _kol_child = _kol_item_", code)
         self.assertIn("kol_obj_release(_kol_child);", code)
+
+    def test_channel_rejects_raw_pointer_elements(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""fn main()
+    let pointers = channel(ptr)
+end
+""")
+
+    def test_spawn_rejects_raw_pointer_parameters(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""task fn inspect(address: ptr)
+    print("local pointer")
+end
+
+fn main()
+    let job = spawn inspect(0)
+    await job
+end
+""")
+
+    def test_spawn_rejects_aggregates_with_raw_pointer_fields(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""type PointerBox
+    address: ptr
+end
+
+task fn inspect(box: PointerBox)
+    print("local-only aggregate")
+end
+
+fn main()
+    let box = PointerBox(address: 0)
+    let job = spawn inspect(box)
+    await job
+end
+""")
 
     def test_channel_send_moves_last_use_of_owned_handle(self):
         code = self.compile_source("""fn main()
