@@ -1355,5 +1355,31 @@ end
 
 
 
+    def test_sequential_read_after_move_is_rejected_even_when_it_is_last_read(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    let value = "original owned value"
+    let moved = value
+    print(value)
+    print(moved)
+end
+""")
+
+    def test_mutually_exclusive_branch_final_reads_can_both_move(self):
+        code = self.compile_source("""fn main()
+    let value = "owned value consumed by exactly one branch"
+    if true
+        let first = value
+        print(first)
+    else
+        let second = value
+        print(second)
+    end
+end
+""")
+        self.assertEqual(code.count("_kol_value = (KolStr){0};"), 2)
+        self.assertNotIn("kol_str_clone(_kol_value)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
