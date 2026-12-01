@@ -926,8 +926,12 @@ class Codegen:
                                         safe_bind = self._safe_c_name(arg_expr.name)
                                         self._emit(f"{ft} {safe_bind} = {val_var}.data.{var_name}.{f_info.name};")
                             if is_return:
-                                ret_v = self._gen_expr(arm.body)
-                                self._emit(f"return {ret_v};")
+                                self._gen_statement(
+                                    ReturnStmt(value=arm.body, location=arm.body.location),
+                                    current_fn_fallible=current_fn_fallible,
+                                    current_fn_optional=current_fn_optional,
+                                    opt_ret_kind=opt_ret_kind,
+                                )
                             else:
                                 self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                                 self._emit("break;")
@@ -937,8 +941,12 @@ class Codegen:
                             self._emit("default: {")
                             self.indent_level += 1
                             if is_return:
-                                ret_v = self._gen_expr(arm.body)
-                                self._emit(f"return {ret_v};")
+                                self._gen_statement(
+                                    ReturnStmt(value=arm.body, location=arm.body.location),
+                                    current_fn_fallible=current_fn_fallible,
+                                    current_fn_optional=current_fn_optional,
+                                    opt_ret_kind=opt_ret_kind,
+                                )
                             else:
                                 self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                                 self._emit("break;")
@@ -972,8 +980,12 @@ class Codegen:
                         self._emit(f"}} else if ({val_var} == {pat_val}) {{")
                 self.indent_level += 1
                 if is_return:
-                    ret_v = self._gen_expr(arm.body)
-                    self._emit(f"return {ret_v};")
+                    self._gen_statement(
+                        ReturnStmt(value=arm.body, location=arm.body.location),
+                        current_fn_fallible=current_fn_fallible,
+                        current_fn_optional=current_fn_optional,
+                        opt_ret_kind=opt_ret_kind,
+                    )
                 else:
                     self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self.indent_level -= 1
@@ -1678,7 +1690,11 @@ class Codegen:
         tail_return_emitted = False
         for idx, stmt in enumerate(body):
             if idx == len(body) - 1 and ret_type != "void" and not isinstance(stmt, ReturnStmt):
-                if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
+                if isinstance(stmt, MatchStmt):
+                    self._gen_statement(stmt, is_return=True)
+                    tail_return_emitted = True
+                    continue
+                if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt, MatchStmt)):
                     # Keep method tail returns consistent with explicit returns:
                     # transfer local owners, clone borrowed fields/parameters,
                     # and release unrelated locals.
