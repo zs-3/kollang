@@ -58,6 +58,7 @@ class Codegen:
         self.current_type_name: Optional[str] = None
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
+        self.scope_var_type_stack: List[Dict[str, str]] = []
         self.active_arena_vars: List[str] = []
         self.loop_scope_depths: List[int] = []
         self.loop_arena_depths: List[int] = []
@@ -74,6 +75,16 @@ class Codegen:
 
     def _push_scope(self):
         self.scope_stack.append([])
+        self.scope_var_type_stack.append(dict(self.var_types))
+
+    def _restore_scope_types(self):
+        if self.scope_var_type_stack:
+            self.var_types = self.scope_var_type_stack.pop()
+
+    def _pop_scope_without_cleanup(self):
+        if self.scope_stack:
+            self.scope_stack.pop()
+        self._restore_scope_types()
 
     def _pop_and_emit_cleanup(self, skip_var: Optional[str] = None):
         if not self.scope_stack:
@@ -83,6 +94,7 @@ class Codegen:
             if skip_var and var_name == skip_var:
                 continue
             self._emit_cleanup_for(var_name, type_key)
+        self._restore_scope_types()
 
     def _emit_all_active_scope_cleanups(self, skip_var: Optional[str] = None):
         for scope_vars in reversed(self.scope_stack):
@@ -1452,13 +1464,13 @@ class Codegen:
                 if stmt.step:
                     step = self._gen_expr(stmt.step)
                 v = stmt.var_name
-                self.var_types[v] = "int"
                 v_safe = self._safe_c_name(v)
                 self._emit(f"for (int64_t {v_safe} = {start}; {v_safe} {op} {end}; {v_safe} += {step}) {{")
                 self.indent_level += 1
                 self.loop_scope_depths.append(len(self.scope_stack))
                 self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
+                self.var_types[v] = "int"
                 for s in stmt.body:
                     self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
@@ -1547,7 +1559,6 @@ class Codegen:
                     elem_c_type = "int64_t"
                     elem_type_key = "int"
 
-                self.var_types[elem_v] = elem_type_key
                 elem_safe = self._safe_c_name(elem_v)
 
                 self._emit(f"for (size_t {idx_c} = 0; {idx_c} < {arr_c}.len; {idx_c}++) {{")
@@ -1555,6 +1566,7 @@ class Codegen:
                 self.loop_scope_depths.append(len(self.scope_stack))
                 self.loop_arena_depths.append(len(self.active_arena_vars))
                 self._push_scope()
+                self.var_types[elem_v] = elem_type_key
                 if stmt.index_var:
                     self.var_types[stmt.index_var] = "int"
                     idx_safe = self._safe_c_name(stmt.index_var)
@@ -2088,6 +2100,7 @@ class Codegen:
             else: ret_type = rt
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
+        saved_var_types = dict(self.var_types)
         saved_concurrent = self.current_fn_concurrent
         saved_param_names = self.current_fn_param_names
         self.current_fn_concurrent = f"fn:{decl.name}" in self.concurrent_callable_keys
@@ -2178,8 +2191,7 @@ class Codegen:
         if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
             # Return lowering already emitted all active-scope cleanup. Pop the
             # compiler scope without generating unreachable drops after return.
-            if self.scope_stack:
-                self.scope_stack.pop()
+            self._pop_scope_without_cleanup()
         else:
             self._pop_and_emit_cleanup()
         if is_main:
@@ -2192,6 +2204,7 @@ class Codegen:
         self.moved_owned_vars = saved_moved_vars
         self.current_fn_concurrent = saved_concurrent
         self.current_fn_param_names = saved_param_names
+        self.var_types = saved_var_types
 
         self.indent_level -= 1
         self._emit("}")
@@ -2217,6 +2230,7 @@ class Codegen:
         self.type_impl_methods[type_name][decl.name] = decl.return_type.name if decl.return_type else "void"
 
         c_fn_name = f"_kol_impl_{impl_interface}_{type_name}_{decl.name}" if impl_interface else f"_kol_method_{type_name}_{decl.name}"
+        saved_var_types = dict(self.var_types)
         saved_concurrent = self.current_fn_concurrent
         saved_param_names = self.current_fn_param_names
         self.current_fn_concurrent = f"method:{type_name}.{decl.name}" in self.concurrent_callable_keys
@@ -2299,6 +2313,7 @@ class Codegen:
         self.moved_owned_vars = saved_moved_vars
         self.current_fn_concurrent = saved_concurrent
         self.current_fn_param_names = saved_param_names
+        self.var_types = saved_var_types
 
         if impl_interface:
             alias_fn_name = f"_kol_method_{type_name}_{decl.name}"
