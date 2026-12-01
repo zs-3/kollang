@@ -10,7 +10,7 @@ same source expression can execute repeatedly.
 from __future__ import annotations
 
 from dataclasses import fields, is_dataclass
-from typing import Iterable, List, Set
+from typing import Iterable, List, Optional, Set
 
 from compiler.ast_nodes import (
     ASTNode, Ident, VarDecl, Assignment, ReturnStmt, IfStmt, ForStmt,
