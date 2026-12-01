@@ -1707,6 +1707,13 @@ class Codegen:
             self.proto_decls.append(declaration)
 
     def _owns_value(self, type_key: str, seen: Optional[Set[str]] = None) -> bool:
+        # Ownership classification is centralized in the recursive type plan.
+        # Keep the cycle-safe fallback for compiler-generated/foreign keys
+        # that are not represented in the source AST.
+        if self.ownership_planner is not None:
+            layout = self.ownership_planner.layout_key(type_key)
+            if layout.kind != "opaque":
+                return layout.owns_resources
         if type_key == "str" or self._is_handle_key(type_key) or type_key == "list" or type_key.startswith("list_"):
             return True
         seen = set() if seen is None else seen
