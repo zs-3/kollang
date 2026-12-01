@@ -668,6 +668,38 @@ end
         self.assertIn("kol_mem_free(_kol_buffer)", code)
         self.assertIn("kol_arena_free(&_kol_arena_scratch_1)", code)
 
+    def test_break_frees_arenas_created_inside_loop(self):
+        code = self.compile_source("""fn main()
+    while true
+        arena loop_region
+            system
+                let buffer = mem.alloc(16)
+            end
+            break
+        end arena loop_region
+    end
+end
+""")
+        free_at = code.index("kol_arena_free(&_kol_arena_loop_region")
+        break_at = code.index("break;", free_at)
+        self.assertLess(free_at, break_at)
+
+    def test_continue_frees_arenas_created_inside_loop(self):
+        code = self.compile_source("""fn main()
+    while true
+        arena loop_region
+            system
+                let buffer = mem.alloc(16)
+            end
+            continue
+        end arena loop_region
+    end
+end
+""")
+        free_at = code.index("kol_arena_free(&_kol_arena_loop_region")
+        continue_at = code.index("continue;", free_at)
+        self.assertLess(free_at, continue_at)
+
     def test_arena_escape_validator_recognizes_parsed_memory_calls(self):
         source = """fn main()
     arena scratch
