@@ -944,5 +944,23 @@ end
 
 
 
+
+    def test_owned_string_interpolation_materializes_and_drops_each_value(self):
+        code = self.compile_source("""fn make_label() -> str
+    return "a long generated interpolation string"
+end
+
+fn main()
+    let text = "first {make_label()} second {make_label().upper()}"
+    print(text)
+end
+""")
+        self.assertIn("KolStr _kol_interp_str_", code)
+        self.assertIn("kol_str_cstr_tmp(_kol_interp_str_", code)
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_interp_str_"), 2)
+        self.assertIn("KolStr _kol_interp_result_", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
