@@ -888,26 +888,40 @@ class Codegen:
                             )
 
                 elif isinstance(item, IfStmt):
+                    check_expression(item.condition, item)
                     visit(item.then_branch)
-                    for _condition, branch in item.elif_branches:
+                    for condition, branch in item.elif_branches:
+                        check_expression(condition, item)
                         visit(branch)
                     if item.else_branch is not None:
                         visit(item.else_branch)
 
-                elif isinstance(item, (ForStmt, WhileStmt, LoopStmt)):
+                elif isinstance(item, ForStmt):
+                    check_expression(item.iterable, item)
+                    visit(item.body)
+
+                elif isinstance(item, WhileStmt):
+                    check_expression(item.condition, item)
+                    visit(item.body)
+
+                elif isinstance(item, LoopStmt):
                     visit(item.body)
 
                 elif isinstance(item, MatchStmt):
+                    check_expression(item.expr, item)
                     for arm in item.arms:
+                        if arm.guard is not None:
+                            check_expression(arm.guard, item)
                         visit([arm.body])
 
                 elif isinstance(item, SelectStmt):
                     for arm in item.arms:
-                        if self._arena_expr_uses(arm.value, tainted):
+                        check_expression(arm.channel, item)
+                        if arm.value is not None and self._arena_expr_uses(arm.value, tainted):
                             raise KolError("arena-owned pointers cannot be sent through channels", arm.location)
                         visit(arm.body)
 
-                elif isinstance(item, SystemBlock):
+                elif isinstance(item, (SystemBlock, RawBlock, TestBlock)):
                     visit(item.body)
 
                 elif isinstance(item, ArenaStmt):
