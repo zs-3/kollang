@@ -1,0 +1,15 @@
+type Person
+    name: str
+end
+
+fn make_person(fail_now: bool) -> Person!
+    if fail_now
+        fail "a long person construction error"
+    end
+    return Person(name: "a long person name transferred through KolResult")
+end
+
+fn main()
+    let person = make_person(false) or Person(name: "fallback person")
+    print(person.name)
+end
