@@ -62,6 +62,7 @@ class Codegen:
         self.loop_arena_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
         self.moved_owned_vars: Set[str] = set()
+        self.fallible_result_context: int = 0
         self.ownership_planner = OwnershipPlanner()
 
     def _push_scope(self):
@@ -488,6 +489,8 @@ class Codegen:
                 self._gen_var_decl(decl, global_scope=True)
             elif isinstance(decl, ExternDecl):
                 self.extern_fns[decl.name] = decl.name
+                if decl.return_type and decl.return_type.is_fallible:
+                    self.fallible_fns.add(decl.name)
                 if decl.header:
                     self.extern_headers.add(decl.header)
                 if decl.return_type:
@@ -500,6 +503,8 @@ class Codegen:
                 else:
                     self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, FunctionDecl):
+                if decl.is_task and decl.return_type and decl.return_type.is_fallible:
+                    raise KolError("task functions cannot return fallible values yet; handle errors inside the task", decl.return_type.location)
                 self.task_param_names[decl.name] = [p.name for p in decl.params]
                 self.task_decls[decl.name] = decl
                 if decl.generic_params:
@@ -1407,8 +1412,12 @@ class Codegen:
             if (stmt.value and current_fn_fallible and isinstance(stmt.value, CallExpr)
                     and isinstance(stmt.value.callee, Ident)
                     and stmt.value.callee.name in self.fallible_fns):
-                # `return other_fallible(...)` forwards the whole result
-                fwd = self._gen_expr(stmt.value)
+                # Forward the whole KolResult without unwrapping it.
+                self.fallible_result_context += 1
+                try:
+                    fwd = self._gen_expr(stmt.value)
+                finally:
+                    self.fallible_result_context -= 1
                 self._emit_all_active_scope_cleanups()
                 self._emit(f"return {fwd};")
             elif stmt.value:
@@ -2936,7 +2945,11 @@ class Codegen:
             inner = expr.expr
             if not self.cur_fn_fallible:
                 raise KolError("'try' / '?' can only be used inside a function that returns 'T!'", expr.location)
-            inner_c = self._gen_expr(inner)
+            self.fallible_result_context += 1
+            try:
+                inner_c = self._gen_expr(inner)
+            finally:
+                self.fallible_result_context -= 1
             res_var = self._temp_var("try")
             self._emit(f"KolResult {res_var} = {inner_c};")
             self._emit(f"if (!{res_var}.ok) {{")
@@ -2960,7 +2973,11 @@ class Codegen:
             optional_key = left_key if left_key in ("KolOptStr", "KolOptInt", "KolOptFloat") else ret_t
             is_opt = optional_key in ("KolOptStr", "KolOptInt", "KolOptFloat")
 
-            e_str = self._gen_expr(expr.expr)
+            self.fallible_result_context += 1
+            try:
+                e_str = self._gen_expr(expr.expr)
+            finally:
+                self.fallible_result_context -= 1
             if is_opt:
                 opt_var = self._temp_var("opt")
                 opt_c_type = optional_key
@@ -3129,6 +3146,14 @@ class Codegen:
             return map_var
 
         if isinstance(expr, CallExpr):
+            if (isinstance(expr.callee, Ident)
+                    and expr.callee.name in self.fallible_fns
+                    and self.fallible_result_context == 0):
+                raise KolError(
+                    "fallible call '" + expr.callee.name + "(...)' must be consumed with 'or' or '?'",
+                    expr.location,
+                    hint="use a fallback with 'or' or propagate with 'return call(...)' / 'call(...) ?'",
+                )
             if isinstance(expr.callee, Ident) and expr.callee.name == "print":
                 if expr.args:
                     arg = expr.args[0]
