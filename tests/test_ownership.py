@@ -1,7 +1,7 @@
 import unittest
 
 from compiler.ast_nodes import EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl
-from compiler.ownership import OwnershipPlanner
+from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, OwnershipAtom, choose_store_action
 from compiler.lexer import Lexer
 from compiler.parser import Parser
 from compiler.codegen import Codegen
@@ -12,6 +12,19 @@ def ann(name, *args):
 
 
 class OwnershipPlannerTests(unittest.TestCase):
+    def test_compile_time_store_action_matrix(self):
+        self.assertEqual(choose_store_action(owns_resources=False, borrowed=True, local_owner=True, last_use=True), StoreAction.COPY)
+        self.assertEqual(choose_store_action(owns_resources=True, borrowed=True, local_owner=True, last_use=False), StoreAction.CLONE)
+        self.assertEqual(choose_store_action(owns_resources=True, borrowed=True, local_owner=True, last_use=True), StoreAction.MOVE)
+        self.assertEqual(choose_store_action(owns_resources=True, borrowed=False, local_owner=False, last_use=False), StoreAction.TRANSFER)
+
+    def test_owned_and_borrowed_atom_states_are_explicit(self):
+        owned = OwnershipAtom(type_key="str", mode=OwnershipMode.OWNED, source_name=None)
+        borrowed = OwnershipAtom(type_key="str", mode=OwnershipMode.BORROWED, source_name="name", last_use=True)
+        self.assertEqual(owned.mode, OwnershipMode.OWNED)
+        self.assertEqual(borrowed.mode, OwnershipMode.BORROWED)
+        self.assertTrue(borrowed.last_use)
+
     def test_scalar_types_are_trivial(self):
         planner = OwnershipPlanner()
         for name, c_type in (("int", "int64_t"), ("float", "double"), ("bool", "bool"), ("ptr", "void*")):
