@@ -113,6 +113,20 @@ static void *race_final_release_with_upgrade(void *raw) {
 int main(void) {
     /* Arena allocations are thread-local, nested and region-reclaimed. */
     kol_mt = 0;
+
+    /* Result constructors initialize inactive owned storage. Fallback
+       consumption releases the error message exactly once. */
+    KolResult ok_result = kol_result_ok_int(7);
+    assert(ok_result.ok);
+    assert(!ok_result.err_msg.is_heap);
+    KolResult error_result = kol_result_err(
+        kol_str_create("a long result error owned by the result wrapper")
+    );
+    assert(!error_result.ok);
+    assert(error_result.err_msg.is_heap);
+    kol_result_drop_error(&error_result);
+    assert(!error_result.err_msg.is_heap);
+
     KolArena outer_arena;
     kol_arena_init(&outer_arena, 64);
     void *outer_mem = kol_mem_alloc(24);
