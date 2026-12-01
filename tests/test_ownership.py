@@ -566,6 +566,31 @@ end
         self.assertIn("KolWeak _kol_ret_val = _kol_weak_owner;", code)
         self.assertIn("KolWeak _kol_expired = _kol_fn_make_weak();", code)
 
+    def test_channel_uses_typed_drop_callback_and_clones_borrowed_handles(self):
+        code = self.compile_source("""fn main()
+    let owner = channel(int)
+    let queue = channel(channel(int))
+    queue.send(owner)
+    print(owner.len())
+    let received = queue.receive()
+    print(received.len())
+end
+""")
+        self.assertIn("kol_channel_create_with_drop(sizeof(KolChannel*), 1, KOL_ELEM_PLAIN, _kol_drop_elem_channel_int)", code)
+        self.assertIn("kol_obj_clone((void*)(_kol_owner))", code)
+        self.assertIn("kol_obj_release(*(KolChannel**)value)", code)
+        self.assertNotIn("_kol_owner = NULL;", code)
+
+    def test_channel_send_moves_last_use_of_owned_handle(self):
+        code = self.compile_source("""fn main()
+    let owner = channel(int)
+    let queue = channel(channel(int))
+    queue.send(owner)
+end
+""")
+        self.assertIn("_kol_owner = NULL;", code)
+        self.assertIn("kol_channel_create_with_drop(sizeof(KolChannel*), 1, KOL_ELEM_PLAIN, _kol_drop_elem_channel_int)", code)
+
     def test_weak_handles_clone_and_drop_in_structs_and_lists(self):
         code = self.compile_source("""type Observer
     target: weak(channel(int))
