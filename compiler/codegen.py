@@ -514,7 +514,7 @@ class Codegen:
                             elif rt_name == "float": self.func_ret_types[decl.name] = "KolOptFloat"
                             else: self.func_ret_types[decl.name] = "KolOptInt"
                         elif rt_name in self.HANDLE_NAMES or rt_name in ("list", "map"):
-                            self.func_ret_types[decl.name] = self._tkey(decl.return_type)
+                            self.func_ret_types[decl.name] = self._tkey(decl.return_type, allow_fallible=True)
                         else:
                             self.func_ret_types[decl.name] = rt_name
                     else:
@@ -699,7 +699,7 @@ class Codegen:
                             elif rt_name == "float": self.func_ret_types[decl.name] = "KolOptFloat"
                             else: self.func_ret_types[decl.name] = "KolOptInt"
                         elif rt_name in self.HANDLE_NAMES or rt_name in ("list", "map"):
-                            self.func_ret_types[decl.name] = self._tkey(decl.return_type)
+                            self.func_ret_types[decl.name] = self._tkey(decl.return_type, allow_fallible=True)
                         else:
                             self.func_ret_types[decl.name] = rt_name
                     else:
