@@ -1424,6 +1424,7 @@ class Codegen:
                 self._emit_all_active_scope_cleanups(skip_var=ret_var)
                 if current_fn_fallible:
                     if t_inf.startswith("list"): self._emit("return kol_result_ok_arr(_kol_ret_val);")
+                    elif t_inf in ("KolMap_si", "map"): self._emit("return kol_result_ok_map(_kol_ret_val);")
                     elif t_inf == "str": self._emit("return kol_result_ok_str(_kol_ret_val);")
                     elif t_inf == "float": self._emit("return kol_result_ok_float(_kol_ret_val);")
                     elif t_inf == "bool": self._emit("return kol_result_ok_bool(_kol_ret_val);")
@@ -1807,6 +1808,8 @@ class Codegen:
         opt_ret_kind = "int"
         if decl.return_type:
             rt = decl.return_type.name
+            if decl.return_type.is_optional and rt == "map":
+                raise KolError("optional map returns are not supported; use a fallible map return", decl.return_type.location)
             if decl.return_type.is_fallible:
                 ret_type = "KolResult"
                 is_fallible = True
@@ -1921,6 +1924,8 @@ class Codegen:
         ret_type = "void"
         if decl.return_type:
             rt = decl.return_type.name
+            if decl.return_type.is_optional and rt == "map":
+                raise KolError("optional map returns are not supported; use a fallible map return", decl.return_type.location)
             if rt in self.HANDLE_NAMES or rt == "map":
                 ret_type = self._ctype_of_key(self._tkey(decl.return_type))
             elif rt == "int": ret_type = "int64_t"
@@ -3396,6 +3401,7 @@ class Codegen:
         """C expression that extracts the success value of a KolResult."""
         t = self._infer_expr_type(call_expr)
         if t.startswith("list"): return f"kol_result_take_arr({res_var})"
+        if t in ("KolMap_si", "map"): return f"kol_result_take_map({res_var})"
         if t == "float": return f"{res_var}.val_float"
         if t == "str": return f"{res_var}.val_str"
         if t == "bool": return f"{res_var}.val_bool"
