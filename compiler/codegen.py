@@ -101,7 +101,7 @@ class Codegen:
         if ta is None:
             return "int"
         n = ta.name
-        if n in ("channel", "future"):
+        if n in ("channel", "future", "weak"):
             inner = self._tkey(ta.generic_args[0]) if ta.generic_args else "int"
             return f"{n}_{inner}"
         if n == "list":
@@ -111,6 +111,10 @@ class Codegen:
     def _is_handle_key(self, k: str) -> bool:
         return k.startswith("channel_") or k.startswith("future_") or k in ("mutex", "atomic")
 
+    @staticmethod
+    def _is_weak_key(k: str) -> bool:
+        return k.startswith("weak_")
+
     def _ctype_of_key(self, k: str) -> str:
         if k == "int": return "int64_t"
         if k == "float": return "double"
@@ -119,6 +123,7 @@ class Codegen:
         if k == "ptr": return "void*"
         if k.startswith("channel_") or k == "channel": return "KolChannel*"
         if k.startswith("future_") or k == "future": return "KolFuture*"
+        if k.startswith("weak_") or k == "weak": return "KolWeak"
         if k == "mutex": return "KolMutex*"
         if k == "atomic": return "KolAtomic*"
         if k.startswith("list") or k == "kol_array_t": return "kol_array_t"
@@ -164,6 +169,8 @@ class Codegen:
     def _ownership_atom(self, expr: ASTNode, type_key: str) -> OwnershipAtom:
         if not self._owns_value(type_key):
             mode = OwnershipMode.TRIVIAL
+        elif self._is_weak_key(type_key):
+            mode = OwnershipMode.OWNED
         elif self._is_handle_key(type_key):
             mode = OwnershipMode.SHARED
         elif self._is_borrowed_expr(expr):
@@ -1766,6 +1773,8 @@ class Codegen:
         return False
 
     def _value_clone_expr(self, value_expr: str, type_key: str) -> str:
+        if self._is_weak_key(type_key):
+            return f"kol_weak_clone({value_expr})"
         if type_key == "str":
             return f"kol_str_clone({value_expr})"
         if self._is_handle_key(type_key):
@@ -1785,6 +1794,8 @@ class Codegen:
         return value_expr
 
     def _drop_owned_value(self, value_expr: str, type_key: str) -> List[str]:
+        if self._is_weak_key(type_key):
+            return [f"kol_weak_drop_value({value_expr});"]
         if type_key == "str":
             return [f"kol_str_drop({value_expr});"]
         if self._is_handle_key(type_key):
@@ -1864,6 +1875,8 @@ class Codegen:
         drop_cb = f"_kol_drop_elem_{suffix}"
         if type_key == "str":
             pass
+        elif self._is_weak_key(type_key):
+            pass
         elif self._is_handle_key(type_key):
             pass
         elif type_key == "list" or type_key.startswith("list_"):
@@ -1883,6 +1896,9 @@ class Codegen:
         if type_key == "str":
             clone_body = "*(KolStr*)dst = kol_str_clone(*(const KolStr*)src);"
             drop_body = "kol_str_drop(*(KolStr*)value);"
+        elif self._is_weak_key(type_key):
+            clone_body = "*(KolWeak*)dst = kol_weak_clone(*(const KolWeak*)src);"
+            drop_body = "kol_weak_drop_value(*(KolWeak*)value);"
         elif self._is_handle_key(type_key):
             clone_body = f"{c_type} item = *({c_type} const*)src; kol_obj_retain(item); *({c_type}*)dst = item;"
             drop_body = f"kol_obj_release(*({c_type}*)value);"
@@ -1943,7 +1959,7 @@ class Codegen:
         """Clone borrowed values before transferring them to another owner."""
         if not borrowed:
             return []
-        if key == "str" or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys:
+        if key == "str" or key == "list" or key.startswith("list_") or key in self.struct_field_keys or key in self.enum_field_keys or self._is_weak_key(key):
             return [f"{ref} = {self._value_clone_expr(ref, key)};"]
         if self._is_handle_key(key):
             return [f"kol_obj_retain({ref});"]
@@ -2979,6 +2995,15 @@ class Codegen:
                 return "void"
             if isinstance(expr.callee, Ident):
                 fn_name = expr.callee.name
+                if fn_name == "weak" and expr.args:
+                    inner_key = self._infer_expr_type(expr.args[0])
+                    if self._is_handle_key(inner_key):
+                        return f"weak_{inner_key}"
+                    return "weak_opaque"
+                if fn_name == "weak_upgrade" and expr.args:
+                    weak_key = self._infer_expr_type(expr.args[0])
+                    return weak_key[5:] if self._is_weak_key(weak_key) else "ptr"
+                if fn_name == "weak_is_alive": return "bool"
                 if (fn_name not in self.func_ret_types and fn_name not in self.generic_func_defs
                         and fn_name not in self.struct_fields and fn_name not in self.extern_fns):
                     if fn_name == "mutex": return "mutex"
