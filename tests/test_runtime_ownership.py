@@ -46,6 +46,28 @@ static void drop_test_object_pointer(void *value) {
     kol_obj_release(object);
 }
 
+typedef struct FutureArgs {
+    TestObject *value;
+} FutureArgs;
+
+static int future_task_finished = 0;
+static int future_result_dropped = 0;
+
+static void run_owned_future(void *raw, void *result) {
+    FutureArgs *args = (FutureArgs *)raw;
+    TestObject *produced = new_test_object();
+    *(TestObject **)result = produced;
+    kol_obj_release(args->value); /* task wrapper releases its moved argument */
+    args->value = NULL;
+    __atomic_store_n(&future_task_finished, 1, __ATOMIC_RELEASE);
+}
+
+static void drop_owned_future_result(void *result) {
+    TestObject *value = *(TestObject **)result;
+    kol_obj_release(value);
+    __atomic_add_fetch(&future_result_dropped, 1, __ATOMIC_RELEASE);
+}
+
 typedef struct WorkerArgs {
     TestObject *strong_owner;
     KolWeak weak_owner;
@@ -208,6 +230,25 @@ int main(void) {
     assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 5);
 
     assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 5);
+
+    /* Dropping the caller's future handle must not cancel queued work: the run
+       queue owns the second strong reference, and the result destructor runs
+       once after completion even though the result is never awaited. */
+    TestObject *future_arg = new_test_object();
+    KolFuture *unawaited = kol_future_new(
+        run_owned_future, sizeof(FutureArgs), sizeof(TestObject *),
+        drop_owned_future_result
+    );
+    ((FutureArgs *)unawaited->args)->value = future_arg;
+    kol_future_submit(unawaited);
+    kol_obj_release(unawaited);
+    for (int i = 0; i < 10000000 &&
+         !__atomic_load_n(&future_result_dropped, __ATOMIC_ACQUIRE); ++i)
+        sched_yield();
+    assert(__atomic_load_n(&future_task_finished, __ATOMIC_ACQUIRE) == 1);
+    assert(__atomic_load_n(&future_result_dropped, __ATOMIC_ACQUIRE) == 1);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 7);
+
     return 0;
 }
 """
