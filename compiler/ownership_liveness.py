@@ -276,7 +276,10 @@ class OwnershipLiveness:
                 preserved_binders = (set(live) | iterable_live) & loop_binders
                 loop_live = (set(live) | iterable_live)
                 body_seed = loop_live - loop_binders
-            for _ in range(8):
+            # This is a finite monotone data-flow problem: each iteration
+            # can only add names to the live set. Iterate to the actual fixed
+            # point instead of relying on an arbitrary nesting/iteration cap.
+            while True:
                 next_live = self._block(body, body_seed, in_loop=True)
                 next_live.difference_update(loop_binders)
                 next_live |= body_seed | preserved_binders
