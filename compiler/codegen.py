@@ -1588,10 +1588,12 @@ class Codegen:
             self._emit("kol_runtime_set_args(argc, argv);")
 
         body = decl.body
+        tail_return_emitted = False
         for idx, stmt in enumerate(body):
             if idx == len(body) - 1 and ret_type != "void" and not is_main and not isinstance(stmt, ReturnStmt):
                 if isinstance(stmt, MatchStmt):
                     self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind, is_return=True)
+                    tail_return_emitted = True
                     continue
                 if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
                     # Route implicit tail expressions through the same ownership-aware
@@ -1603,11 +1605,18 @@ class Codegen:
                         current_fn_optional=is_optional,
                         opt_ret_kind=opt_ret_kind,
                     )
+                    tail_return_emitted = True
                     continue
             self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind)
 
         self._emit_defers()
-        self._pop_and_emit_cleanup()
+        if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
+            # Return lowering already emitted all active-scope cleanup. Pop the
+            # compiler scope without generating unreachable drops after return.
+            if self.scope_stack:
+                self.scope_stack.pop()
+        else:
+            self._pop_and_emit_cleanup()
         if is_main:
             self._emit("return 0;")
         self.defer_stack.pop()
@@ -1666,6 +1675,7 @@ class Codegen:
         self._push_scope()
 
         body = decl.body
+        tail_return_emitted = False
         for idx, stmt in enumerate(body):
             if idx == len(body) - 1 and ret_type != "void" and not isinstance(stmt, ReturnStmt):
                 if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
@@ -1673,11 +1683,16 @@ class Codegen:
                     # transfer local owners, clone borrowed fields/parameters,
                     # and release unrelated locals.
                     self._gen_statement(ReturnStmt(value=stmt, location=stmt.location))
+                    tail_return_emitted = True
                     continue
             self._gen_statement(stmt)
 
         self._emit_defers()
-        self._pop_and_emit_cleanup()
+        if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
+            if self.scope_stack:
+                self.scope_stack.pop()
+        else:
+            self._pop_and_emit_cleanup()
         self.defer_stack.pop()
 
         self.indent_level -= 1
