@@ -500,5 +500,52 @@ end
         self.assertNotIn("kol_str_clone(_kol_payload)", code)
 
 
+    def test_implicit_return_clones_borrowed_parameter_and_drops_locals(self):
+        code = self.compile_source("""fn duplicate(value: str) -> str
+    let scratch = "temporary local must be dropped"
+    value
+end
+
+fn main()
+    let result = duplicate("borrowed input")
+    print(result)
+end
+""")
+        self.assertIn("_kol_ret_val = kol_str_clone(_kol_value);", code)
+        self.assertLess(code.index("kol_str_drop(_kol_scratch)"), code.index("return _kol_ret_val;"))
+
+    def test_implicit_return_transfers_local_and_drops_other_locals(self):
+        code = self.compile_source("""fn make_text() -> str
+    let scratch = "unrelated local allocation"
+    let result = "returned local allocation"
+    result
+end
+
+fn main()
+    print(make_text())
+end
+""")
+        self.assertIn("KolStr _kol_ret_val = _kol_result;", code)
+        self.assertLess(code.index("kol_str_drop(_kol_scratch)"), code.index("return _kol_ret_val;"))
+        self.assertNotIn("kol_str_drop(_kol_result)", code)
+
+    def test_method_implicit_return_clones_borrowed_field(self):
+        code = self.compile_source("""type Box
+    value: str
+    fn read() -> str
+        let scratch = "method local allocation"
+        self.value
+    end
+end
+
+fn main()
+    let box = Box(value: "borrowed field")
+    print(box.read())
+end
+""")
+        self.assertIn("kol_str_clone((self->value))", code)
+        self.assertIn("kol_str_drop(_kol_scratch)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
