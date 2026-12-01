@@ -1409,5 +1409,71 @@ end
 """)
 
 
+    def test_task_cannot_read_or_write_mutable_global(self):
+        with self.assertRaisesRegex(KolError, "task-reachable code cannot access mutable global 'shared_count'"):
+            self.compile_source("""mut shared_count = 0
+
+task fn increment()
+    shared_count = shared_count + 1
+end
+
+fn main()
+    let job = spawn increment()
+    await job
+end
+""")
+
+    def test_task_cannot_reach_mutable_global_through_helper_function(self):
+        with self.assertRaisesRegex(KolError, "task-reachable code cannot access mutable global 'shared_count'"):
+            self.compile_source("""mut shared_count = 0
+
+fn increment_global()
+    shared_count = shared_count + 1
+end
+
+task fn worker()
+    increment_global()
+end
+
+fn main()
+    let job = spawn worker()
+    await job
+end
+""")
+
+    def test_task_may_use_immutable_global_and_explicit_atomic_handle(self):
+        code = self.compile_source("""let label = "shared immutable configuration"
+let counter = atomic(0)
+
+task fn increment()
+    counter.add(1)
+    print(label)
+end
+
+fn main()
+    let job = spawn increment()
+    await job
+    print(counter.load())
+end
+""")
+        self.assertIn("kol_atomic_add", code)
+        self.assertIn("_kol_label", code)
+
+    def test_task_parameter_can_shadow_mutable_global_name(self):
+        code = self.compile_source("""mut counter = 99
+
+task fn echo(counter: int) -> int
+    return counter
+end
+
+fn main()
+    let job = spawn echo(7)
+    print(await job)
+end
+""")
+        self.assertIn("_kol_fn_echo", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
