@@ -1189,8 +1189,10 @@ end
         codegen = Codegen("ownership_test.kol")
         codegen.var_types["value"] = "str"
         codegen.moved_owned_vars.add("value")
+        last_read = Ident(name="value")
+        codegen.last_use_expr_ids.add(id(last_read))
         with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            codegen._gen_expr(Ident(name="value"))
+            codegen._gen_expr(last_read)
 
     def test_branch_alternative_last_use_is_allowed_after_other_branch_move(self):
         codegen = Codegen("ownership_test.kol")
@@ -1239,15 +1241,17 @@ end
 
 
 
-    def test_assignment_cannot_read_moved_from_destination(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
+    def test_self_assignment_clones_before_releasing_aliased_destination(self):
+        code = self.compile_source("""fn main()
     mut value = "first owned heap value"
     let moved = value
     value = value
     print(moved)
+    print(value)
 end
 """)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertLess(code.index("kol_str_clone(_kol_value)"), code.index("kol_str_drop(_kol_value)"))
 
     def test_assignment_can_reinitialize_moved_from_destination(self):
         code = self.compile_source("""fn main()
@@ -1357,15 +1361,16 @@ end
 
 
 
-    def test_sequential_read_after_move_is_rejected_even_when_it_is_last_read(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
+    def test_liveness_clones_when_a_later_read_keeps_source_live(self):
+        code = self.compile_source("""fn main()
     let value = "original owned value"
     let moved = value
     print(value)
     print(moved)
 end
 """)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
     def test_mutually_exclusive_branch_final_reads_can_both_move(self):
         code = self.compile_source("""fn main()
@@ -1383,20 +1388,22 @@ end
         self.assertNotIn("kol_str_clone(_kol_value)", code)
 
 
-    def test_string_append_cannot_read_moved_from_target(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
+    def test_string_append_keeps_source_owned_when_another_binding_uses_it(self):
+        code = self.compile_source("""fn main()
     mut value = "original owned string"
     let moved = value
     value = value + " appended suffix"
     print(moved)
+    print(value)
 end
 """)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertIn("kol_str_append(&_kol_value", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
 
-    def test_branch_alternative_does_not_revive_value_moved_before_branch(self):
-        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
-            self.compile_source("""fn main()
+    def test_future_branch_reads_prevent_an_earlier_move(self):
+        code = self.compile_source("""fn main()
     let value = "original owned value"
     let moved = value
     if true
@@ -1407,6 +1414,8 @@ end
     print(moved)
 end
 """)
+        self.assertIn("kol_str_clone(_kol_value)", code)
+        self.assertNotIn("_kol_value = (KolStr){0};", code)
 
 
     def test_task_cannot_read_or_write_mutable_global(self):
@@ -1473,6 +1482,18 @@ end
 """)
         self.assertIn("_kol_fn_echo", code)
 
+
+
+    def test_branch_alternative_does_not_allow_a_binding_moved_before_group_entry(self):
+        codegen = Codegen("ownership_test.kol")
+        codegen.var_types["value"] = "str"
+        codegen.moved_owned_vars.add("value")
+        branch_read = Ident(name="value")
+        codegen.last_use_expr_ids.add(id(branch_read))
+        codegen.branch_alternative_expr_ids.add(id(branch_read))
+        codegen.branch_move_entry_stack.append({"value"})
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            codegen._gen_expr(branch_read)
 
 
 if __name__ == "__main__":
