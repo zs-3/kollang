@@ -159,7 +159,7 @@ for name in ("blocked_tasks", "futures_fanout", "pool_workers"):
     check(f"KOL_THREADS=1 {name}", r.returncode == 0 and r.stdout.strip() == expected,
           f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
 
-# --- strings shared between tasks (atomic reference counts) ------------------
+# --- value-owned strings are cloned safely across task boundaries ------------
 r = run_source("""
 task fn tag(s: str, n: int) -> int
     mut total = 0
@@ -184,7 +184,7 @@ fn main()
     print(shared)
 end
 """)
-check("shared strings", r.returncode == 0 and r.stdout.split("\n")[0] == str(16 * 20000 * 46) and
+check("value-owned strings across tasks", r.returncode == 0 and r.stdout.split("\n")[0] == str(16 * 20000 * 46) and
       r.stdout.split("\n")[1] == "a heap allocated string shared by many tasks", f"rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
 
 if failures:
