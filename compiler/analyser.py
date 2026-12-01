@@ -121,15 +121,29 @@ class Analyser:
                     self._analyse_stmt(s)
                 self._pop_scope()
 
+        elif isinstance(stmt, ArenaStmt):
+            self._push_scope()
+            for s in stmt.body:
+                self._analyse_stmt(s)
+            self._pop_scope()
+
         elif isinstance(stmt, ForStmt):
             self._push_scope()
             if isinstance(stmt.iterable, RangeExpr):
                 self._analyse_expr(stmt.iterable.start)
                 self._analyse_expr(stmt.iterable.end)
-                self.current_scope.define(stmt.var_name, "int", is_mut=False)
+                elem_type = "int"
             else:
                 iter_t = self._analyse_expr(stmt.iterable)
-                self.current_scope.define(stmt.var_name, "str", is_mut=False)
+                if iter_t.startswith("channel_"):
+                    elem_type = iter_t[len("channel_"):]
+                elif iter_t.startswith("list_"):
+                    elem_type = iter_t[len("list_"):]
+                elif iter_t == "str":
+                    elem_type = "str"
+                else:
+                    elem_type = "any"
+            self.current_scope.define(stmt.var_name, elem_type, is_mut=False)
             if stmt.index_var:
                 self.current_scope.define(stmt.index_var, "int", is_mut=False)
             for s in stmt.body:
