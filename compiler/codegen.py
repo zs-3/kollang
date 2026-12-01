@@ -525,9 +525,12 @@ class Codegen:
                 self.indent_level += 1
                 self.defer_stack.append([])
                 self._push_scope()
-                for stmt in node.statements:
-                    if not isinstance(stmt, (TypeDecl, EnumDecl, InterfaceDecl, UseStmt, FunctionDecl, TestBlock)):
-                        self._gen_statement(stmt)
+                main_statements = [stmt for stmt in node.statements
+                                   if not isinstance(stmt, (TypeDecl, EnumDecl, InterfaceDecl, UseStmt, FunctionDecl, TestBlock))]
+                self.last_use_expr_ids = OwnershipLiveness().analyze(main_statements)
+                self.moved_owned_vars = set()
+                for stmt in main_statements:
+                    self._gen_statement(stmt)
                 self._emit_defers()
                 self._pop_and_emit_cleanup()
                 self.defer_stack.pop()
@@ -1474,6 +1477,10 @@ class Codegen:
             else: ret_type = rt
 
         c_fn_name = "main" if is_main else f"_kol_fn_{decl.name}"
+        saved_last_uses = self.last_use_expr_ids
+        saved_moved_vars = self.moved_owned_vars
+        self.last_use_expr_ids = OwnershipLiveness().analyze(decl.body)
+        self.moved_owned_vars = set()
         saved_fn_fallible = self.cur_fn_fallible
         self.cur_fn_fallible = is_fallible
 
@@ -1547,6 +1554,8 @@ class Codegen:
             self._emit("return 0;")
         self.defer_stack.pop()
         self.cur_fn_fallible = saved_fn_fallible
+        self.last_use_expr_ids = saved_last_uses
+        self.moved_owned_vars = saved_moved_vars
 
         self.indent_level -= 1
         self._emit("}")
@@ -1568,6 +1577,10 @@ class Codegen:
         self.type_impl_methods[type_name][decl.name] = decl.return_type.name if decl.return_type else "void"
 
         c_fn_name = f"_kol_impl_{impl_interface}_{type_name}_{decl.name}" if impl_interface else f"_kol_method_{type_name}_{decl.name}"
+        saved_last_uses = self.last_use_expr_ids
+        saved_moved_vars = self.moved_owned_vars
+        self.last_use_expr_ids = OwnershipLiveness().analyze(decl.body)
+        self.moved_owned_vars = set()
 
         params_code = [f"{type_name}* self"]
         self.var_types["self"] = type_name
