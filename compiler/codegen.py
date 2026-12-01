@@ -526,6 +526,11 @@ class Codegen:
         self.type_decls = []
         self.proto_decls = []
         self.helper_funcs = []
+        self.ownership_helper_funcs = []
+        self.ownership_type_helpers.clear()
+        self.ownership_array_helpers.clear()
+        self.ownership_callback_helpers.clear()
+        self.ownership_proto_set.clear()
 
         all_nodes = []
         if isinstance(node, Program):
@@ -622,6 +627,11 @@ class Codegen:
         self.type_decls = []
         self.proto_decls = []
         self.helper_funcs = []
+        self.ownership_helper_funcs = []
+        self.ownership_type_helpers.clear()
+        self.ownership_array_helpers.clear()
+        self.ownership_callback_helpers.clear()
+        self.ownership_proto_set.clear()
         self.indent_level = 0
         self.defer_stack = []
 
@@ -683,6 +693,8 @@ class Codegen:
                     self.type_decls.append(f"{tag_enum}\n{struct_enum}")
             elif isinstance(decl, TypeDecl):
                 self._collect_type_decl(decl)
+
+        self._build_ownership_planner(all_nodes)
 
         # Forward declarations
         for decl in all_nodes:
