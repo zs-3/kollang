@@ -64,8 +64,29 @@ class OwnershipPlanner:
         type_decls: Iterable[TypeDecl] = (),
         enum_decls: Iterable[EnumDecl] = (),
     ):
-        self.types: Dict[str, TypeDecl] = {decl.name: decl for decl in type_decls}
+        self.types: Dict[str, TypeDecl] = {}
         self.enums: Dict[str, EnumDecl] = {decl.name: decl for decl in enum_decls}
+        for decl in type_decls:
+            self.types[decl.name] = decl
+            if decl.c_name:
+                self.types[decl.c_name] = decl
+
+    def layout_key(self, type_key: str, stack: Tuple[str, ...] = ()) -> OwnershipLayout:
+        """Resolve the normalized codegen key (e.g. list_str or future_int)."""
+        if type_key == "list":
+            return self.layout_name("list", stack)
+        if type_key.startswith("list_"):
+            child = self.layout_key(type_key[5:], stack)
+            return OwnershipLayout(
+                type_name=f"[{child.type_name}]", kind="list", c_type="kol_array_t",
+                clone_op="recursive_array_clone", drop_op="recursive_array_drop",
+                owns_resources=True, element=child,
+            )
+        if type_key.startswith("channel_"):
+            return OwnershipLayout(type_key, "shared_handle", "KolChannel*", "kol_obj_retain", "kol_obj_release", True)
+        if type_key.startswith("future_"):
+            return OwnershipLayout(type_key, "shared_handle", "KolFuture*", "kol_obj_retain", "kol_obj_release", True)
+        return self.layout_name(type_key, stack)
 
     def layout(self, annotation: Optional[TypeAnnotation], stack: Tuple[str, ...] = ()) -> OwnershipLayout:
         if annotation is None:
