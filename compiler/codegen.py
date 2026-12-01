@@ -967,6 +967,16 @@ class Codegen:
                             self.indent_level -= 1
                             self._emit("}")
                         self.indent_level -= 1
+                    has_wildcard = any(
+                        isinstance(arm.pattern, Ident) and arm.pattern.name == "_"
+                        and arm.guard is None for arm in stmt.arms
+                    )
+                    if is_return and not has_wildcard:
+                        self._emit("default: {")
+                        self.indent_level += 1
+                        self._emit('kol_rt_panic("non-exhaustive match in return position");')
+                        self.indent_level -= 1
+                        self._emit("}")
                     self._emit("}")
                     return
 
@@ -1003,7 +1013,21 @@ class Codegen:
                 else:
                     self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self.indent_level -= 1
-            self._emit("}")
+            has_wildcard = any(
+                isinstance(arm.pattern, Ident) and arm.pattern.name == "_"
+                and arm.guard is None for arm in stmt.arms
+            )
+            if is_return and not has_wildcard:
+                if is_first:
+                    self._emit("{")
+                else:
+                    self._emit("} else {")
+                self.indent_level += 1
+                self._emit('kol_rt_panic("non-exhaustive match in return position");')
+                self.indent_level -= 1
+                self._emit("}")
+            else:
+                self._emit("}")
 
         elif isinstance(stmt, ForStmt):
             if isinstance(stmt.iterable, RangeExpr):
@@ -1637,7 +1661,9 @@ class Codegen:
                     continue
             self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind)
 
-        self._emit_defers()
+        if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
+            if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
+            self._emit_defers()
         if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
             # Return lowering already emitted all active-scope cleanup. Pop the
             # compiler scope without generating unreachable drops after return.
