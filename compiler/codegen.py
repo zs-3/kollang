@@ -1363,6 +1363,7 @@ class Codegen:
                             var_name = arm.pattern.callee.name
                             self._emit(f"case {target_type}_{var_name}: {{")
                             self.indent_level += 1
+                            self._push_scope()
                             v_decl = next((v for v in enum_decl.variants if v.name == var_name), None)
                             if v_decl and v_decl.fields:
                                 for idx_f, arg_expr in enumerate(arm.pattern.args):
@@ -1385,11 +1386,16 @@ class Codegen:
                             else:
                                 self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                                 self._emit("break;")
+                            if is_return:
+                                self._pop_scope_without_cleanup()
+                            else:
+                                self._pop_and_emit_cleanup()
                             self.indent_level -= 1
                             self._emit("}")
                         elif isinstance(arm.pattern, Ident) and arm.pattern.name == "_":
                             self._emit("default: {")
                             self.indent_level += 1
+                            self._push_scope()
                             if is_return:
                                 self._gen_statement(
                                     ReturnStmt(value=arm.body, location=arm.body.location),
@@ -1400,6 +1406,10 @@ class Codegen:
                             else:
                                 self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
                                 self._emit("break;")
+                            if is_return:
+                                self._pop_scope_without_cleanup()
+                            else:
+                                self._pop_and_emit_cleanup()
                             self.indent_level -= 1
                             self._emit("}")
                         self.indent_level -= 1
@@ -1440,6 +1450,7 @@ class Codegen:
                     else:
                         self._emit(f"}} else if ({val_var} == {pat_val}) {{")
                 self.indent_level += 1
+                self._push_scope()
                 if is_return:
                     self._gen_statement(
                         ReturnStmt(value=arm.body, location=arm.body.location),
@@ -1447,8 +1458,10 @@ class Codegen:
                         current_fn_optional=current_fn_optional,
                         opt_ret_kind=opt_ret_kind,
                     )
+                    self._pop_scope_without_cleanup()
                 else:
                     self._gen_statement(arm.body, current_fn_fallible, current_fn_optional, opt_ret_kind)
+                    self._pop_and_emit_cleanup()
                 self.indent_level -= 1
             has_wildcard = any(
                 isinstance(arm.pattern, Ident) and arm.pattern.name == "_"
