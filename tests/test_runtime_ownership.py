@@ -95,6 +95,10 @@ int main(void) {
     kol_arena_init(&outer_arena, 64);
     void *outer_mem = kol_mem_alloc(24);
     assert(kol_arena_contains(&outer_arena, outer_mem));
+    assert(((uintptr_t)outer_mem % _Alignof(max_align_t)) == 0);
+    void *zero_size_mem = kol_mem_alloc(0);
+    assert(zero_size_mem != NULL);
+    assert(((uintptr_t)zero_size_mem % _Alignof(max_align_t)) == 0);
     KolArena inner_arena;
     kol_arena_init(&inner_arena, 64);
     void *inner_mem = kol_mem_alloc(24);
