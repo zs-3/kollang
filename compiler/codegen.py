@@ -1438,7 +1438,12 @@ class Codegen:
                     elif t_inf == "str": self._emit("return kol_result_ok_str(_kol_ret_val);")
                     elif t_inf == "float": self._emit("return kol_result_ok_float(_kol_ret_val);")
                     elif t_inf == "bool": self._emit("return kol_result_ok_bool(_kol_ret_val);")
-                    else: self._emit("return kol_result_ok_int(_kol_ret_val);")
+                    elif t_inf == "ptr" or self._is_handle_key(t_inf):
+                        self._emit("return kol_result_ok_ptr((void*)_kol_ret_val);")
+                    elif t_inf in ("int", "any"):
+                        self._emit("return kol_result_ok_int(_kol_ret_val);")
+                    else:
+                        self._emit("return kol_result_ok_box(&_kol_ret_val, sizeof(_kol_ret_val));")
                 elif current_fn_optional:
                     expected_optional_key = {
                         "str": "KolOptStr",
@@ -3448,14 +3453,25 @@ class Codegen:
         return " ".join(self._release_lines(name_c, type_key))
 
     def _result_unwrap(self, res_var: str, call_expr) -> str:
-        """C expression that extracts the success value of a KolResult."""
+        """Extract a successful result, transferring its payload to a local owner."""
         t = self._infer_expr_type(call_expr)
         if t.startswith("list"): return f"kol_result_take_arr({res_var})"
         if t in ("KolMap_si", "map"): return f"kol_result_take_map({res_var})"
         if t == "float": return f"{res_var}.val_float"
         if t == "str": return f"{res_var}.val_str"
         if t == "bool": return f"{res_var}.val_bool"
-        return f"{res_var}.val_int"
+        if t == "int" or t == "any": return f"{res_var}.val_int"
+        if t == "ptr": return f"{res_var}.val_ptr"
+        if self._is_handle_key(t):
+            return f"({self._ctype_of_key(t)}){res_var}.val_ptr"
+
+        # Structs, enums, weak handles and opaque foreign values travel in a
+        # typed byte box so their C representation is never coerced to int64.
+        c_type = self._ctype_of_key(t)
+        temp = self._temp_var("result_value")
+        self._emit(f"{c_type} {temp};")
+        self._emit(f"kol_result_take_box({res_var}, &{temp}, sizeof({temp}));")
+        return temp
 
     def _is_logical_or(self, expr) -> bool:
         """`x or y` is a logical OR when x is a plain bool value.  It stays the
