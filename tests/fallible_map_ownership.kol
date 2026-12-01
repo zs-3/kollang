@@ -1,0 +1,13 @@
+fn maybe_map(value: int) -> map!
+    if value < 0
+        fail "a long owned map creation error"
+    end
+    return {"created": 42}
+end
+
+fn main()
+    let good = maybe_map(1) or {"fallback": 0}
+    let bad = maybe_map(-1) or {"fallback": 7}
+    print(good["created"])
+    print(bad["fallback"])
+end
