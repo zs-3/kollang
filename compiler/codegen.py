@@ -920,6 +920,8 @@ class Codegen:
                 else:
                     check_expression(item, item)
 
+        visit(statements)
+
     def _gen_statement(self, stmt: ASTNode, current_fn_fallible: bool = False, current_fn_optional: bool = False, opt_ret_kind: str = "int", is_return: bool = False):
         if isinstance(stmt, VarDecl):
             self._gen_var_decl(stmt)
