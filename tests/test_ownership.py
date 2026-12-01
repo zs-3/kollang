@@ -956,7 +956,7 @@ fn main()
 end
 """)
         self.assertIn("KolStr _kol_interp_str_", code)
-        self.assertIn("kol_str_cstr_tmp(_kol_interp_str_", code)
+        self.assertIn("kol_str_cstr(&_kol_interp_str_", code)
         self.assertGreaterEqual(code.count("kol_str_drop(_kol_interp_str_"), 2)
         self.assertIn("KolStr _kol_interp_result_", code)
 
