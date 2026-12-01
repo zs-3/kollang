@@ -64,8 +64,27 @@ static void *exercise_retain_and_upgrade(void *raw) {
 }
 
 int main(void) {
-    /* Exercise the owner-thread non-atomic fast path first. */
+    /* Arena allocations are thread-local, nested and region-reclaimed. */
     kol_mt = 0;
+    KolArena outer_arena;
+    kol_arena_init(&outer_arena, 64);
+    void *outer_mem = kol_mem_alloc(24);
+    assert(kol_arena_contains(&outer_arena, outer_mem));
+    KolArena inner_arena;
+    kol_arena_init(&inner_arena, 64);
+    void *inner_mem = kol_mem_alloc(24);
+    assert(kol_arena_contains(&inner_arena, inner_mem));
+    kol_mem_free(inner_mem); /* region memory is not individually freed */
+    kol_arena_free(&inner_arena);
+    assert(kol_current_arena == &outer_arena);
+    kol_mem_free(outer_mem);
+    kol_arena_free(&outer_arena);
+    assert(kol_current_arena == NULL);
+    void *heap_mem = kol_mem_alloc(24);
+    assert(heap_mem != NULL);
+    kol_mem_free(heap_mem);
+
+    /* Exercise the owner-thread non-atomic fast path first. */
     TestObject *local = new_test_object();
     KolWeak local_weak = kol_obj_weak(local);
     kol_obj_release(local);
