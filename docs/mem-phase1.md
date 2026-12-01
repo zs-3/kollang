@@ -44,7 +44,7 @@ Runtime ownership tests cover final release, weak-upgrade races, freeze, typed c
 - Existing codegen checks reject several obvious pointer escapes (return, outer assignment, aggregate storage, deferred/escaping calls, channel send). This is a conservative syntax/taint check, not yet complete pointer-provenance analysis.
 - The ownership planner classifies Local/Moved/Shared boundary behavior and recursively checks sendability.
 - Spawn and channel operations have transfer/clone and typed-drop lowering. Raw pointers and opaque values are rejected at task/channel boundaries.
-- Full compile-time mutability/shared-access rules, all alias and closure paths, and arena finalizer policy remain incomplete.
+- Full compile-time mutability/shared-access rules, all alias and closure paths, and arena finalizer policy remain incomplete. Current moved-from diagnostics and last-use move tests are being expanded as part of the flow-sensitive checker.
 
 ## Implementation status
 
@@ -58,7 +58,7 @@ Current `main` has recursive ownership metadata/glue, value-owned strings, expli
 2. Audit every AST operation and every early/error/optional/fallible exit for exactly-once cleanup or transfer.
 3. Complete arena provenance and resource-finalizer rules, including nested regions and aliases.
 4. Enforce Local/Moved/Shared and safe mutation rules consistently across spawn, channels, futures, freeze, and all shared handles.
-5. Fix confirmed legacy memory defects; run a strict ASan/TSan gate on focused ownership regressions and all confirmed reproducers. Keep the historical baseline reporter separate and non-blocking only for explicitly catalogued legacy cases.
+5. The current full sanitizer sweep passed at `bdcf362dd808287dfe30732043ed9d22a3b095b2` (125 ASan targets and 9 TSan targets clean). Preserve the old Phase 0 defect list as history only. Keep ASan/TSan blocking and rerun the full sweep plus focused reproductions after every runtime or ownership change.
 6. Verify functional and standard-library suites, supported backend parity, platform builds, and benchmarks.
 
 A milestone is complete only when its acceptance tests pass. Never claim a sanitizer defect fixed from code inspection alone; run its reproducer and report the observed result.
