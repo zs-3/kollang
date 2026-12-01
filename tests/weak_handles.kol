@@ -1,0 +1,17 @@
+fn make_weak() -> weak(channel(int))
+    let owner = channel(int)
+    let weak_owner = weak(owner)
+    weak_owner
+end
+
+fn main()
+    let owner = channel(int)
+    let weak_owner = weak(owner)
+    let upgraded = weak_upgrade(weak_owner)
+    print(weak_is_alive(weak_owner))
+    print(upgraded != none)
+
+    let expired = make_weak()
+    print(weak_is_alive(expired))
+    print(weak_upgrade(expired) == none)
+end
