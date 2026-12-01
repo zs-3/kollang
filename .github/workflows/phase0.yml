@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   baseline:
-    name: Normal suites and ARC benchmarks
+    name: Compiler tests and performance benchmarks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -67,7 +67,7 @@ jobs:
           if-no-files-found: warn
 
   sanitizers:
-    name: ASan and TSan baseline sweeps
+    name: Strict ASan and TSan correctness sweep
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -75,8 +75,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run sanitizer sweeps
-        continue-on-error: true
+      - name: Run strict sanitizer sweeps
         run: python3 tests/run_sanitized.py --mode both --timeout 60
       - name: Upload per-test sanitizer report
         if: always()
