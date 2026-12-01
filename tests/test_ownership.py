@@ -655,9 +655,11 @@ end
     def test_arena_alloc_routes_through_region_and_cleans_scope(self):
         code = self.compile_source("""fn main()
     arena scratch
-        let buffer = mem.alloc(32)
-        mem.set(buffer, 0, 32)
-        mem.free(buffer)
+        system
+            let buffer = mem.alloc(32)
+            mem.set(buffer, 0, 32)
+            mem.free(buffer)
+        end
     end arena scratch
 end
 """)
@@ -670,7 +672,9 @@ end
         with self.assertRaises(KolError):
             self.compile_source("""fn leak() -> ptr
     arena scratch
-        let buffer = mem.alloc(32)
+        system
+            let buffer = mem.alloc(32)
+        end
         return buffer
     end arena scratch
 end
@@ -685,7 +689,9 @@ end
             self.compile_source("""fn main()
     mut escaped: ptr = 0
     arena scratch
-        let buffer = mem.alloc(32)
+        system
+            let buffer = mem.alloc(32)
+        end
         escaped = buffer
     end arena scratch
 end
