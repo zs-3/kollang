@@ -247,6 +247,25 @@ static inline bool kol_weak_is_alive(KolWeak weak) {
     return true;
 }
 
+/* Transfer/temporary helpers used by generated code. */
+static inline KolWeak kol_obj_weak_from_owned(void* p) {
+    KolWeak weak = kol_obj_weak(p);
+    kol_obj_release(p);
+    return weak;
+}
+
+static inline void* kol_weak_upgrade_take(KolWeak weak) {
+    void* strong = kol_weak_upgrade(weak);
+    kol_weak_drop_value(weak);
+    return strong;
+}
+
+static inline bool kol_weak_is_alive_take(KolWeak weak) {
+    bool alive = kol_weak_is_alive(weak);
+    kol_weak_drop_value(weak);
+    return alive;
+}
+
 /* ============================================================================
  * STRINGS AND SSO (Small String Optimization)
  * ============================================================================ */
