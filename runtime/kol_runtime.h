@@ -658,11 +658,21 @@ typedef struct {
     KolStr err_msg;
 } KolResult;
 
-static inline KolResult kol_result_ok_int(int64_t v) { KolResult r; r.ok = true; r.val_int = v; return r; }
-static inline KolResult kol_result_ok_float(double v) { KolResult r; r.ok = true; r.val_float = v; return r; }
-static inline KolResult kol_result_ok_bool(bool v) { KolResult r; r.ok = true; r.val_bool = v; return r; }
-static inline KolResult kol_result_ok_str(KolStr v) { KolResult r; r.ok = true; r.val_str = v; return r; }
-static inline KolResult kol_result_err(KolStr err) { KolResult r; r.ok = false; r.err_msg = err; return r; }
+/* KolResult owns err_msg only on the error path. Zero-initialize inactive
+ * union/error storage so every result has a well-defined drop state. */
+static inline KolResult kol_result_ok_int(int64_t v) { KolResult r = {0}; r.ok = true; r.val_int = v; return r; }
+static inline KolResult kol_result_ok_float(double v) { KolResult r = {0}; r.ok = true; r.val_float = v; return r; }
+static inline KolResult kol_result_ok_bool(bool v) { KolResult r = {0}; r.ok = true; r.val_bool = v; return r; }
+static inline KolResult kol_result_ok_str(KolStr v) { KolResult r = {0}; r.ok = true; r.val_str = v; return r; }
+static inline KolResult kol_result_err(KolStr err) { KolResult r = {0}; r.ok = false; r.err_msg = err; return r; }
+
+/* Drop an error message when a fallback consumes a failed result. A zero
+ * KolStr is valid, making repeated cleanup harmless. */
+static inline void kol_result_drop_error(KolResult* result) {
+    if (!result || result->ok) return;
+    kol_str_drop(result->err_msg);
+    result->err_msg = (KolStr){0};
+}
 
 /* ============================================================================
  * ARENA ALLOCATOR
@@ -764,9 +774,10 @@ typedef struct {
 /* Array results for `fn f() -> [T]!`.  KolResult is declared before kol_array_t,
  * so the array travels in a small heap box that take_arr unwraps and frees. */
 static inline KolResult kol_result_ok_arr(kol_array_t v) {
-    KolResult r;
+    KolResult r = {0};
     r.ok = true;
     kol_array_t* box = (kol_array_t*)malloc(sizeof(kol_array_t));
+    if (!box) kol_rt_panic("out of memory boxing array result");
     *box = v;
     r.val_ptr = box;
     return r;
