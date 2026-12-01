@@ -187,26 +187,38 @@ Prefer channels where you can; reach for `mutex`/`atomic` for counters, caches a
 
 ## 5. What is copied and what is shared
 
-Tasks do not share ordinary variables. When you pass arguments to `spawn`:
+Kol distinguishes **value-owned data** from **explicit shared handles**. A spawned task never
+silently shares a mutable local value.
 
-| Argument type                         | What the task gets                              |
-|---------------------------------------|--------------------------------------------------|
-| `int`, `float`, `bool`                | a copy                                           |
-| `str`                                 | a shared, reference-counted string (safe)        |
-| lists                                 | **an independent copy** of the list              |
-| structs                               | a copy (their strings are reference counted)     |
-| `channel`, `mutex`, `atomic`, `future`| the **same** object (this is how tasks talk)     |
+| Value | What crosses the task boundary |
+|-------|--------------------------------|
+| \`int\`, \`float\`, \`bool\` | A trivial value copy |
+| \`str\` | An independently owned string value; its bytes are cloned when another owner is needed |
+| lists and maps | An independent value with recursively owned elements/keys cloned as needed |
+| structs and enums | A value transfer or deep typed clone of all owned fields / active payload |
+| \`channel\`, \`future\`, \`mutex\`, \`atomic\` | The same explicitly shared runtime object |
+| weak handles | A separate weak handle; it does not keep the target alive |
+| raw pointers and opaque foreign values | Not sendable; the compiler rejects them at task/channel boundaries |
 
-So a task can never corrupt the caller's list, and the caller can keep using its variables, even
-before the task finishes. To share mutable state deliberately, use a channel, `mutex` or `atomic`.
-Global `mut` variables are *not* protected - do not write to them from several tasks.
+For a local owned value, the compiler moves it when the send is its proven final use. The source is
+zeroed and cannot be read again until it is assigned a new value. When the source is still live,
+Kol clones the value so the caller can continue using it. A fresh expression transfers directly
+into the task argument. This applies recursively to strings, lists, maps, structs and enums.
 
-The same rules apply to results: a task's result is copied out of its future for each `await`.
+Task results follow the same ownership rules. A future owns its stored result until the future is
+destroyed; each \`await\` obtains its own value (cloning nested owned data when needed), so awaiting
+the same future more than once is safe. The future and its result destructor are runtime-managed.
 
-String reference counts are atomic as soon as the first task is started; programs that never use
-concurrency keep the cheaper non-atomic counts.
+Ordinary strings, lists, maps, structs and enums are **not reference-counted shared objects**.
+They use explicit typed clone/drop behavior and compiler-generated lifetime management. The
+runtime's signed strong reference count is reserved for explicit shared handles such as channels,
+futures, mutexes and atomics. \`freeze(handle)\` makes a supported shared object immortal; \`weak()\`
+creates a non-owning weak handle that can be upgraded while the object is alive.
 
----
+To share mutable state deliberately, pass a channel, mutex or atomic handle and use its
+synchronization operations. Global \`mut\` variables are not protected by these handles; do not
+access them concurrently without synchronization. Strong reference cycles between shared handles
+are not collected automatically; use weak edges to break cycles.
 
 ## 6. Utilities
 
