@@ -1662,7 +1662,6 @@ class Codegen:
             self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind)
 
         if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
-            if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
             self._emit_defers()
         if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
             # Return lowering already emitted all active-scope cleanup. Pop the
@@ -1750,7 +1749,8 @@ class Codegen:
                     continue
             self._gen_statement(stmt)
 
-        self._emit_defers()
+        if not (tail_return_emitted or (body and isinstance(body[-1], ReturnStmt))):
+            self._emit_defers()
         if tail_return_emitted or (body and isinstance(body[-1], ReturnStmt)):
             if self.scope_stack:
                 self.scope_stack.pop()
