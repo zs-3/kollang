@@ -2753,15 +2753,34 @@ class Codegen:
                 self._emit(f"kol_str_drop({tmp_r});")
                 return res_v
             if is_str_cmp and op == "==":
-                return f"kol_str_eq({left}, {right})"
-            if is_str_cmp and op == "!=":
-                return f"kol_str_neq({left}, {right})"
-            if l_type == "str" and r_type == "str" and op in ("<", ">", "<=", ">="):
-                return f"(kol_str_cmp({left}, {right}) {op} 0)"
+                compare_expr = f"kol_str_eq({left}, {right})"
+            elif is_str_cmp and op == "!=":
+                compare_expr = f"kol_str_neq({left}, {right})"
+            elif l_type == "str" and r_type == "str" and op in ("<", ">", "<=", ">="):
+                compare_expr = f"(kol_str_cmp({left}, {right}) {op} 0)"
+            else:
+                compare_op = "!=" if op == "!=" else op
+                compare_expr = f"({left} {compare_op} {right})"
+
+            # A comparison consumes values but does not become their owner.
+            # Materialize the boolean before releasing any fresh owned operand.
+            owned_operands = []
+            if self._owns_value(l_type) and not self._is_borrowed_expr(expr.left):
+                owned_operands.append((left, l_type))
+            if self._owns_value(r_type) and not self._is_borrowed_expr(expr.right):
+                owned_operands.append((right, r_type))
+            if owned_operands and op in ("==", "!=", "<", ">", "<=", ">="):
+                result = self._temp_var("compare")
+                self._emit(f"bool {result} = !!({compare_expr});")
+                for value_expr, value_key in owned_operands:
+                    for line in self._drop_owned_value(value_expr, value_key):
+                        self._emit(line)
+                return result
+
             if op == "and": op = "&&"
             elif op == "or": op = "||"
             elif op == "mod": op = "%"
-            return f"({left} {op} {right})"
+            return compare_expr
 
         if isinstance(expr, AwaitExpr):
             return self._gen_await(expr)
@@ -2797,7 +2816,6 @@ class Codegen:
 
         if isinstance(expr, OrExpr):
             e_str = self._gen_expr(expr.expr)
-            d_str = self._gen_expr(expr.default_val)
             opt_var = self._temp_var("opt")
 
             is_opt = False
@@ -2812,26 +2830,50 @@ class Codegen:
 
             if is_opt:
                 self._emit(f"{opt_c_type} {opt_var} = {e_str};")
-                return f"({opt_var}.has_value ? {opt_var}.value : {d_str})"
+                result_key = self._infer_expr_type(expr.expr)
+                result_type = self._ctype_of_key(result_key)
+                result_value = self._temp_var("or_value")
+                self._emit(f"{result_type} {result_value} = {{0}};")
+                self._emit(f"if ({opt_var}.has_value) {{")
+                self.indent_level += 1
+                self._emit(f"{result_value} = {opt_var}.value;")
+                self.indent_level -= 1
+                self._emit("} else {")
+                self.indent_level += 1
+                fallback = self._gen_expr(expr.default_val)
+                if self._owns_value(result_key) and self._is_borrowed_expr(expr.default_val):
+                    fallback = self._value_clone_expr(fallback, result_key)
+                self._emit(f"{result_value} = {fallback};")
+                self.indent_level -= 1
+                self._emit("}")
+                return result_value
             else:
                 res_var = self._temp_var("res")
                 self._emit(f"KolResult {res_var} = {e_str};")
-                val_field = "val_int"
-                if isinstance(expr.expr, CallExpr) and isinstance(expr.expr.callee, Ident):
-                    fn_n = expr.expr.callee.name
-                    ret_t = self.func_ret_types.get(fn_n, "")
-                    if ret_t == "float": val_field = "val_float"
-                    elif ret_t == "str": val_field = "val_str"
-                    elif ret_t == "bool": val_field = "val_bool"
-                elif self._infer_expr_type(expr.default_val) == "float":
-                    val_field = "val_float"
-                elif self._infer_expr_type(expr.default_val) == "str":
-                    val_field = "val_str"
-                elif self._infer_expr_type(expr.default_val) == "bool":
-                    val_field = "val_bool"
-                if self._infer_expr_type(expr.expr).startswith("list"):
-                    return f"({res_var}.ok ? kol_result_take_arr({res_var}) : {d_str})"
-                return f"({res_var}.ok ? {res_var}.{val_field} : {d_str})"
+                result_key = self._infer_expr_type(expr.expr)
+                if result_key in ("KolOptStr", "KolOptInt", "KolOptFloat"):
+                    result_key = {"KolOptStr": "str", "KolOptInt": "int", "KolOptFloat": "float"}[result_key]
+                if not result_key or result_key == "any":
+                    result_key = self._infer_expr_type(expr.default_val)
+                result_type = self._ctype_of_key(result_key)
+                result_value = self._temp_var("or_value")
+                self._emit(f"{result_type} {result_value} = {{0}};")
+                self._emit(f"if ({res_var}.ok) {{")
+                self.indent_level += 1
+                self._emit(f"{result_value} = {self._result_unwrap(res_var, expr.expr)};")
+                self.indent_level -= 1
+                self._emit("} else {")
+                self.indent_level += 1
+                # The fallback consumes the error result. Drop its owned message
+                # before evaluating the fallback expression.
+                self._emit(f"kol_result_drop_error(&{res_var});")
+                fallback = self._gen_expr(expr.default_val)
+                if self._owns_value(result_key) and self._is_borrowed_expr(expr.default_val):
+                    fallback = self._value_clone_expr(fallback, result_key)
+                self._emit(f"{result_value} = {fallback};")
+                self.indent_level -= 1
+                self._emit("}")
+                return result_value
 
         if isinstance(expr, FieldAccess):
             if isinstance(expr.target, Ident):
