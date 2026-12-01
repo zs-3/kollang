@@ -4,7 +4,7 @@ import sys as _sys
 from compiler.ast_nodes import *
 from compiler.errors import KolError
 from compiler.ownership_liveness import OwnershipLiveness
-from compiler.ownership import OwnershipAtom, OwnershipMode, StoreAction, choose_store_action
+from compiler.ownership import OwnershipAtom, OwnershipMode, OwnershipPlanner, StoreAction, choose_store_action
 
 C_KEYWORDS = {
     "double", "float", "int", "char", "long", "short",
@@ -60,6 +60,7 @@ class Codegen:
         self.loop_scope_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
         self.moved_owned_vars: Set[str] = set()
+        self.ownership_planner = OwnershipPlanner()
 
     def _push_scope(self):
         self.scope_stack.append([])
@@ -246,6 +247,27 @@ class Codegen:
     def _temp_var(self, prefix: str = "tmp") -> str:
         self.temp_var_count += 1
         return f"_kol_{prefix}_{self.temp_var_count}"
+
+    def _build_ownership_planner(self, nodes: List[ASTNode]):
+        type_decls: List[TypeDecl] = []
+        enum_decls: List[EnumDecl] = []
+
+        def visit(node):
+            if isinstance(node, TypeDecl):
+                type_decls.append(node)
+                for nested in node.nested_types:
+                    visit(nested)
+            elif isinstance(node, EnumDecl):
+                enum_decls.append(node)
+            elif isinstance(node, WhenStmt):
+                branch = self._eval_when_branch(node)
+                if branch:
+                    for child in branch:
+                        visit(child)
+
+        for node in nodes:
+            visit(node)
+        self.ownership_planner = OwnershipPlanner(type_decls, enum_decls)
 
     def _collect_type_decl(self, decl: TypeDecl, prefix: str = ""):
         effective_name = decl.c_name if decl.c_name else (f"{prefix}{decl.name}" if prefix else decl.name)
@@ -516,6 +538,7 @@ class Codegen:
 
         # Pre-pass: collect consts, types, enums, functions
         self._collect_declarations(all_nodes)
+        self._build_ownership_planner(all_nodes)
 
         # Forward declarations for functions and methods
         for decl in all_nodes:
