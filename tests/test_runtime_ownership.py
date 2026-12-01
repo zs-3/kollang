@@ -63,6 +63,29 @@ static void *exercise_retain_and_upgrade(void *raw) {
     return NULL;
 }
 
+typedef struct WeakRaceArgs {
+    KolWeak weak_owner;
+} WeakRaceArgs;
+
+static int weak_race_ready = 0;
+static int weak_race_start = 0;
+static int weak_race_successes = 0;
+
+static void *race_final_release_with_upgrade(void *raw) {
+    WeakRaceArgs *args = (WeakRaceArgs *)raw;
+    __atomic_add_fetch(&weak_race_ready, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&weak_race_start, __ATOMIC_ACQUIRE)) sched_yield();
+
+    for (;;) {
+        void *promoted = kol_weak_upgrade(args->weak_owner);
+        if (!promoted) break;
+        __atomic_add_fetch(&weak_race_successes, 1, __ATOMIC_RELAXED);
+        kol_obj_release(promoted);
+    }
+    kol_weak_drop(&args->weak_owner);
+    return NULL;
+}
+
 int main(void) {
     /* Arena allocations are thread-local, nested and region-reclaimed. */
     kol_mt = 0;
@@ -112,6 +135,24 @@ int main(void) {
     assert(kol_weak_upgrade(shared_weak) == NULL);
     kol_weak_drop(&shared_weak);
     assert(shared_weak.ptr == NULL);
+
+    /* Race the final strong release against repeated weak upgrades. Each worker
+       owns a weak handle, so the control block remains valid after destruction. */
+    TestObject *racing = new_test_object();
+    KolWeak race_root = kol_obj_weak(racing);
+    WeakRaceArgs weak_args[THREADS];
+    for (int i = 0; i < THREADS; ++i) {
+        weak_args[i].weak_owner = kol_weak_clone(race_root);
+        assert(pthread_create(&threads[i], NULL, race_final_release_with_upgrade, &weak_args[i]) == 0);
+    }
+    while (__atomic_load_n(&weak_race_ready, __ATOMIC_ACQUIRE) != THREADS) sched_yield();
+    __atomic_store_n(&weak_race_start, 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&weak_race_successes, __ATOMIC_RELAXED) < 1000) sched_yield();
+    kol_obj_release(racing);
+    for (int i = 0; i < THREADS; ++i) assert(pthread_join(threads[i], NULL) == 0);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 3);
+    assert(kol_weak_upgrade(race_root) == NULL);
+    kol_weak_drop(&race_root);
 
     /* A frozen object is intentionally immortal and its count never changes. */
     TestObject *frozen = new_test_object();
