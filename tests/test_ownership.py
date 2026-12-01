@@ -1184,5 +1184,23 @@ end
 
 
 
+
+    def test_moved_from_owned_local_read_is_a_compile_time_error(self):
+        codegen = Codegen("ownership_test.kol")
+        codegen.var_types["value"] = "str"
+        codegen.moved_owned_vars.add("value")
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            codegen._gen_expr(Ident(name="value"))
+
+    def test_branch_alternative_last_use_is_allowed_after_other_branch_move(self):
+        codegen = Codegen("ownership_test.kol")
+        codegen.var_types["value"] = "str"
+        codegen.moved_owned_vars.add("value")
+        branch_read = Ident(name="value")
+        codegen.last_use_expr_ids.add(id(branch_read))
+        self.assertEqual(codegen._gen_expr(branch_read), "_kol_value")
+
+
+
 if __name__ == "__main__":
     unittest.main()
