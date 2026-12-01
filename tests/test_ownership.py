@@ -1237,5 +1237,28 @@ end
 
 
 
+    def test_assignment_cannot_read_moved_from_destination(self):
+        with self.assertRaisesRegex(KolError, "use of moved value 'value'"):
+            self.compile_source("""fn main()
+    mut value = "first owned heap value"
+    let moved = value
+    value = value
+    print(moved)
+end
+""")
+
+    def test_assignment_can_reinitialize_moved_from_destination(self):
+        code = self.compile_source("""fn main()
+    mut value = "first owned heap value"
+    let moved = value
+    value = "replacement owned heap value"
+    print(moved)
+    print(value)
+end
+""")
+        self.assertIn("_kol_value = kol_str_create", code)
+        self.assertIn("kol_str_drop(_kol_value)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
