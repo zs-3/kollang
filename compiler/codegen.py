@@ -1176,7 +1176,7 @@ class Codegen:
                 elif t_inf == "float": ret_type_c = "double"
                 elif t_inf == "bool": ret_type_c = "bool"
                 elif t_inf.startswith("list") or t_inf == "kol_array_t": ret_type_c = "kol_array_t"
-                elif self._is_handle_key(t_inf): ret_type_c = self._ctype_of_key(t_inf)
+                elif self._is_handle_key(t_inf) or self._is_weak_key(t_inf): ret_type_c = self._ctype_of_key(t_inf)
                 elif t_inf == "ptr": ret_type_c = "void*"
                 elif t_inf in self.struct_fields or t_inf in self.enum_defs: ret_type_c = t_inf
 
@@ -1396,7 +1396,7 @@ class Codegen:
                 type_str = "bool"
             elif t_inf == "ptr":
                 type_str = "void*"
-            elif self._is_handle_key(t_inf):
+            elif self._is_handle_key(t_inf) or self._is_weak_key(t_inf):
                 type_str = self._ctype_of_key(t_inf)
             elif t_inf not in ("int", "void") and t_inf in self.struct_fields:
                 type_str = t_inf          # ← ADD THIS LINE    
@@ -1441,6 +1441,7 @@ class Codegen:
                     elif type_key == "bool": type_str = "bool"
                     elif type_key == "int": type_str = "int64_t"
                     elif type_key.startswith("list"): type_str = "kol_array_t"
+                    elif self._is_weak_key(type_key): type_str = self._ctype_of_key(type_key)
                     else: type_str = type_key
                 elif fn_name in self.struct_fields:
                     type_key = fn_name
@@ -1463,6 +1464,7 @@ class Codegen:
                     elif type_key == "bool": type_str = "bool"
                     elif type_key == "int": type_str = "int64_t"
                     elif type_key.startswith("list"): type_str = "kol_array_t"
+                    elif self._is_weak_key(type_key): type_str = self._ctype_of_key(type_key)
                     else: type_str = type_key
             elif isinstance(decl.value, ChannelExpr):
                 type_str = "KolChannel*"
@@ -1659,7 +1661,9 @@ class Codegen:
         ret_type = "void"
         if decl.return_type:
             rt = decl.return_type.name
-            if rt == "int": ret_type = "int64_t"
+            if rt in self.HANDLE_NAMES:
+                ret_type = self._ctype_of_key(self._tkey(decl.return_type))
+            elif rt == "int": ret_type = "int64_t"
             elif rt == "float": ret_type = "double"
             elif rt == "bool": ret_type = "bool"
             elif rt == "str": ret_type = "KolStr"
