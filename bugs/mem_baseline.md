@@ -83,3 +83,17 @@ normal suite gates passed independently: 90/90 main tests and 24/24 std tests.
 The per-test JSON report is attached to the workflow run as the
 kol-phase0-sanitizer-report artifact. Do not replace these baseline counts
 with the historical figures from the original request.
+
+
+## Ownership-overhaul verification (December 1, 2026)
+
+The historical Phase 0 failures above were rerun after the ownership/runtime changes at commit
+`f08a8edc464c53b32837ce197fc89ce9ca1962ca` in GitHub Actions run
+[46612867629](https://github.com/zs-3/kollang/actions/runs/46612867629).
+
+- ASan: **125 clean**, 3 Python shebang scripts not applicable.
+- TSan: **9 clean**.
+- Main suite, standard-library suite, ownership/liveness/runtime unit tests, and benchmarks all passed.
+- No leak, use-after-free, double-free, race, or sanitizer runtime-error classification appeared in the recorded sweep.
+
+This is a new observed verification result, not a rewrite of the original historical baseline. The following CI change makes the complete sanitizer sweep a required gate by removing the former `continue-on-error` setting. The strict-gate workflow itself must pass on its new commit before it is considered verified.
