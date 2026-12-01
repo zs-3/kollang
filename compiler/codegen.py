@@ -980,6 +980,11 @@ class Codegen:
             if not self._arena_expr_uses(expr, state):
                 return
             for child in self._walk_ast_nodes(expr):
+                if isinstance(child, LambdaExpr) and self._arena_expr_uses(child, state):
+                    raise KolError(
+                        "closures cannot capture arena-owned pointers beyond their region",
+                        getattr(statement, "location", None),
+                    )
                 if isinstance(child, (CallExpr, MethodCallExpr)):
                     if self._is_mem_call(child, safe_mem_calls):
                         continue
@@ -1121,6 +1126,22 @@ class Codegen:
                             )
                         branches.append(arm.body)
                     merge_branches(branches, state)
+
+                elif isinstance(item, WhenStmt):
+                    check_expression(item.condition, state, item)
+                    branches = [item.then_branch]
+                    if item.else_branch is not None:
+                        branches.append(item.else_branch)
+                    merge_branches(
+                        branches, state, include_fallthrough=item.else_branch is None
+                    )
+
+                elif isinstance(item, MultiAssignStmt):
+                    if expression_uses_region(item.value, state):
+                        raise KolError(
+                            "arena-owned pointers cannot be stored through multi-assignment",
+                            item.location,
+                        )
 
                 elif isinstance(item, (SystemBlock, RawBlock, TestBlock)):
                     visit(item.body, state)
