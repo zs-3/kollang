@@ -2687,15 +2687,23 @@ class Codegen:
             return lambda_fn_name
 
         if isinstance(expr, PipeExpr):
-            left_c = self._gen_expr(expr.left)
+            # Lower a pipe through the ordinary call path so argument
+            # temporaries, fallible results, and owned return values share the
+            # same clone/drop handling as a direct function call.
             if isinstance(expr.right, Ident):
-                fn_name = f"_kol_fn_{expr.right.name}"
-                return f"{fn_name}({left_c})"
-            elif isinstance(expr.right, CallExpr) and isinstance(expr.right.callee, Ident):
-                fn_name = f"_kol_fn_{expr.right.callee.name}"
-                args = [left_c] + [self._gen_expr(a) for a in expr.right.args]
-                return f"{fn_name}({', '.join(args)})"
-            return f"0"
+                piped_call = CallExpr(
+                    callee=expr.right, args=[expr.left], location=expr.location
+                )
+                return self._gen_expr(piped_call)
+            if isinstance(expr.right, CallExpr) and isinstance(expr.right.callee, Ident):
+                piped_call = CallExpr(
+                    callee=expr.right.callee,
+                    args=[expr.left] + list(expr.right.args),
+                    named_args=list(expr.right.named_args),
+                    location=expr.location,
+                )
+                return self._gen_expr(piped_call)
+            return "0"
 
         if isinstance(expr, StrInterp):
             fmt_parts = []
@@ -3355,6 +3363,23 @@ class Codegen:
             elif target_t == "list_bool": return "bool"
             elif target_t.startswith("list_"): return target_t[5:]
             return "int"
+        if isinstance(expr, PipeExpr):
+            right = expr.right
+            fn_name = (
+                right.name if isinstance(right, Ident)
+                else right.callee.name if isinstance(right, CallExpr) and isinstance(right.callee, Ident)
+                else None
+            )
+            if fn_name in self.func_ret_types:
+                result_key = self.func_ret_types[fn_name]
+                return {
+                    "KolOptStr": "str",
+                    "KolOptInt": "int",
+                    "KolOptFloat": "float",
+                }.get(result_key, result_key)
+            if fn_name in self.generic_func_defs:
+                return self._infer_expr_type(expr.left)
+            return "any"
         if isinstance(expr, ChannelExpr):
             return f"channel_{self._tkey(expr.elem_type)}"
         if isinstance(expr, SpawnExpr):
