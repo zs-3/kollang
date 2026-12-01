@@ -222,6 +222,15 @@ class Analyser:
                 if fn_name == "print":
                     for a in expr.args: self._analyse_expr(a)
                     return "void"
+                if fn_name == "weak":
+                    for a in expr.args: self._analyse_expr(a)
+                    return "weak"
+                if fn_name == "weak_upgrade":
+                    for a in expr.args: self._analyse_expr(a)
+                    return "any"
+                if fn_name == "weak_is_alive":
+                    for a in expr.args: self._analyse_expr(a)
+                    return "bool"
                 if fn_name in self.func_defs:
                     fn_decl = self.func_defs[fn_name]
                     return fn_decl.return_type.name if fn_decl.return_type else "void"
