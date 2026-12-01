@@ -216,9 +216,11 @@ futures, mutexes and atomics. \`freeze(handle)\` makes a supported shared object
 creates a non-owning weak handle that can be upgraded while the object is alive.
 
 To share mutable state deliberately, pass a channel, mutex or atomic handle and use its
-synchronization operations. Global \`mut\` variables are not protected by these handles; do not
-access them concurrently without synchronization. Strong reference cycles between shared handles
-are not collected automatically; use weak edges to break cycles.
+synchronization operations. The compiler rejects access to a top-level \`mut\` binding from a task
+or from a helper function reachable by a task. Keep the handle binding immutable (for example,
+\`let counter = atomic(0)\`) and mutate the synchronized object through its methods. Strong
+reference cycles between shared handles are not collected automatically; use weak edges to break
+cycles.
 
 ## 6. Utilities
 
