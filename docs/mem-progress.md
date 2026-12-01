@@ -2,7 +2,7 @@
 
 ## Current phase
 
-**Phase 0 functional gate: DONE. Phase 1: generated value ownership implementation in progress.**
+**Phase 0: DONE. Phase 1: value ownership and compile-time last-use moves in progress.**
 
 ## Repository state
 
@@ -83,34 +83,40 @@ concurrency comparisons use the harness's RUNS=3 medians.
   zero leaks, double frees and use-after-free after the ownership rewrite.
 - Current minimal repro (d) does not reproduce the reported list-of-struct
   leak. Keep it, but don't claim that leak has been confirmed or fixed.
-- No data ownership changes or allocator work have started.
+- Phase 1 now changes generated ownership behavior. The remaining static checker, signed shared-object runtime, weak references, arenas, and full concurrency tier rules are still pending.
 
 
-## Phase 1 started
+## Phase 1 implementation status
 
-- Added the pure recursive ownership planner in `compiler/ownership.py`.
-- Added unit tests for primitive, string, shared-handle, list, struct, enum,
-  recursive-list-of-struct, opaque, optional, and fallible type shapes.
-- Documented the ownership contract and the implementation boundary in
-  `docs/mem-phase1.md`.
-- CI runs ownership planner unit tests before the existing functional gates.
-- This first slice changes compiler metadata only. Generated C ownership
-  behavior is not yet changed, and no Phase 0 sanitizer finding is claimed
-  fixed.
+- Added recursive type ownership metadata and field-level type keys.
+- Generated recursive clone/drop glue for structs, active enum payloads, and
+  typed list callbacks.
+- Migrated ordinary strings from string-level ARC to owned value semantics:
+  clone explicitly, drop explicitly, and no string heap refcount.
+- Added cleanup for owned call/method arguments and temporary receivers,
+  discarded owned results, and temporary list iterables.
+- Added backwards liveness analysis and integrated conservative final-use moves
+  into local initialization and assignment. If a local remains live through a
+  branch join, codegen clones; loop reads are never move candidates. Moved
+  sources are zeroed and excluded from scope cleanup.
+- Added unit and generated-C regression tests for ownership decisions.
 
- 
-### Phase 1 implementation update
+Latest full CI verified at commit
+e156a2ede9c50db62637b76bbc12a6e02372c77a:
+https://github.com/zs-3/kollang/actions/runs/46469564796
+Both functional/benchmark and sanitizer workflow jobs completed successfully.
+The sanitizer sweep is a reporting baseline, not a claim that all legacy
+leaks and lifetime defects are fixed.
 
-- Removed per-string reference counts from `KolStrHeap`; strings now use
-  explicit deep clone and drop operations.
-- Added generic runtime array clone/drop callbacks and generated type-specific
-  wrappers for lists.
-- Added recursive struct clone/drop glue and active-variant enum payload glue.
-- Routed variable initialization, assignment, field construction, list push,
-  indexed replacement, borrowed return values, task transfer, and string
-  concatenation through explicit clone/drop operations where the current type
-  information is available.
-- Concurrency handles remain separately refcounted shared runtime objects.
-- The full static ownership checker, arena/allocator work, and all-expression
-  temporary cleanup are not complete. Sanitizer results must determine which
-  of these paths are actually correct before widening the scope.
+### Next required work
+
+1. Extend final-use transfers safely to aggregate construction, list/field/index
+   stores, return values, and task/channel transfer boundaries.
+2. Add compile-time ownership diagnostics for moved-from use, invalid borrows,
+   and illegal arena escape; do not rely only on generated zero values.
+3. Implement the specified signed shared-object header, typed destruction, and
+   weak-reference upgrade bookkeeping.
+4. Implement arena finalizer restrictions and Local/Moved/Shared concurrency
+   checking.
+5. Verify every original sanitizer reproducer and full ASan/TSan suites, then
+   compare AOT and eager MIR/JIT paths before declaring the migration complete.
