@@ -270,7 +270,7 @@ class SharedObjectRuntimeTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([binary], capture_output=True, text=True, timeout=30)
+            env = os.environ.copy()\n            env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"\n            env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"\n            result = subprocess.run([binary], capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
