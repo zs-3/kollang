@@ -1550,5 +1550,60 @@ end
             Codegen("ownership_test.kol")._validate_arena_escapes(arena.body, set())
 
 
+    def test_task_cannot_reach_mutable_global_through_method_call(self):
+        with self.assertRaisesRegex(KolError, "task-reachable code cannot access mutable global 'shared_count'"):
+            self.compile_source("""mut shared_count = 0
+
+type Counter
+    fn increment()
+        shared_count = shared_count + 1
+    end
+end
+
+let counter = Counter()
+
+task fn worker()
+    counter.increment()
+end
+
+fn main()
+    let job = spawn worker()
+    await job
+end
+""")
+
+    def test_task_rejects_mutable_global_through_struct_field_read(self):
+        with self.assertRaisesRegex(KolError, "task-reachable code cannot access mutable global 'shared_state'"):
+            self.compile_source("""type State
+    count: int
+end
+
+mut shared_state = State(count: 0)
+
+task fn worker()
+    print(shared_state.count)
+end
+
+fn main()
+    let job = spawn worker()
+    await job
+end
+""")
+
+    def test_task_rejects_mutable_global_through_index_read(self):
+        with self.assertRaisesRegex(KolError, "task-reachable code cannot access mutable global 'shared_values'"):
+            self.compile_source("""mut shared_values: [int] = [1, 2, 3]
+
+task fn worker()
+    print(shared_values[0])
+end
+
+fn main()
+    let job = spawn worker()
+    await job
+end
+""")
+
+
 if __name__ == "__main__":
     unittest.main()
