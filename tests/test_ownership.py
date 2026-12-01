@@ -962,5 +962,26 @@ end
 
 
 
+
+    def test_pipe_calls_use_the_same_owned_argument_cleanup_as_direct_calls(self):
+        code = self.compile_source("""fn wrap_label(value: str) -> str
+    return "[" + value + "]"
+end
+
+fn main()
+    let first = "a long string passed through a pipe"
+    let result = first |> wrap_label
+    let result2 = "another long piped string" |> wrap_label
+    print(result)
+    print(result2)
+end
+""")
+        self.assertIn("_kol_fn_wrap_label(_kol_first)", code)
+        self.assertIn("_kol_call_arg_", code)
+        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+        self.assertIn("kol_str_drop(_kol_result2)", code)
+
+
+
 if __name__ == "__main__":
     unittest.main()
