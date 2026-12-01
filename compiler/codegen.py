@@ -57,6 +57,7 @@ class Codegen:
         self.current_type_name: Optional[str] = None
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
+        self.active_arena_vars: List[str] = []
         self.loop_scope_depths: List[int] = []
         self.last_use_expr_ids: Set[int] = set()
         self.moved_owned_vars: Set[str] = set()
@@ -80,6 +81,9 @@ class Codegen:
                 if skip_var and var_name == skip_var:
                     continue
                 self._emit_cleanup_for(var_name, type_key)
+        # Region storage must outlive destructors for locals that refer to it.
+        for arena_name in reversed(self.active_arena_vars):
+            self._emit(f"kol_arena_free(&{arena_name});")
 
     def _emit_loop_scope_cleanups(self):
         if not self.loop_scope_depths:
@@ -771,9 +775,9 @@ class Codegen:
         full_code = header_inc + const_section + type_section + proto_section + helper_section + "\n".join(body_code)
         return full_code
 
-    def _emit_defers(self):
-        if self.defer_stack and self.defer_stack[-1]:
-            for defer_stmt in reversed(self.defer_stack[-1]):
+    def _emit_defers(self, start: int = 0):
+        if self.defer_stack and len(self.defer_stack[-1]) > start:
+            for defer_stmt in reversed(self.defer_stack[-1][start:]):
                 expr_c = self._gen_expr(defer_stmt.call)
                 if expr_c:
                     self._emit(f"{expr_c};")
@@ -868,9 +872,20 @@ class Codegen:
             arena_var = self._temp_var(f"arena_{stmt.name}")
             self._emit(f"KolArena {arena_var};")
             self._emit(f"kol_arena_init(&{arena_var}, 4096);")
+            saved_var_types = dict(self.var_types)
+            defer_start = len(self.defer_stack[-1]) if self.defer_stack else 0
+            self.active_arena_vars.append(arena_var)
+            self._push_scope()
             for s in stmt.body:
-                self._gen_statement(s, current_fn_fallible)
+                self._gen_statement(s, current_fn_fallible, current_fn_optional, opt_ret_kind)
+            # Arena-local defers run before owned locals and region storage go.
+            self._emit_defers(defer_start)
+            if self.defer_stack:
+                del self.defer_stack[-1][defer_start:]
+            self._pop_and_emit_cleanup()
+            self.active_arena_vars.pop()
             self._emit(f"kol_arena_free(&{arena_var});")
+            self.var_types = saved_var_types
         elif isinstance(stmt, IfStmt):
             cond = self._gen_expr(stmt.condition)
             self._emit(f"if ({cond}) {{")
@@ -1259,7 +1274,10 @@ class Codegen:
 
         elif isinstance(stmt, FailStmt):
             msg = self._gen_expr(stmt.message)
+            if self._is_borrowed_expr(stmt.message):
+                msg = self._value_clone_expr(msg, "str")
             self._emit_defers()
+            self._emit_all_active_scope_cleanups()
             self._emit(f"return kol_result_err({msg});")
 
         elif isinstance(stmt, FunctionDecl):
@@ -2565,6 +2583,7 @@ class Codegen:
             self._emit(f"if (!{res_var}.ok) {{")
             self.indent_level += 1
             self._emit_defers()
+            self._emit_all_active_scope_cleanups()
             self._emit(f"return {res_var};")
             self.indent_level -= 1
             self._emit("}")
