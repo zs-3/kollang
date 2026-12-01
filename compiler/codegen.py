@@ -1688,11 +1688,14 @@ class Codegen:
             if p.type_annot:
                 pn = p.type_annot.name
                 pk = pn
-                if pn == "int": pt = "int64_t"
+                if pn in self.HANDLE_NAMES:
+                    pk = self._tkey(p.type_annot)
+                    pt = self._ctype_of_key(pk)
+                elif pn == "int": pt = "int64_t"
                 elif pn == "float": pt = "double"
                 elif pn == "bool": pt = "bool"
                 elif pn == "str": pt = "KolStr"
-                else: pt = pn    
+                else: pt = pn
             self.var_types[p.name] = pk
             self.var_types[f"_kol_{p.name}"] = pk
             params_code.append(f"{pt} _kol_{p.name}")
