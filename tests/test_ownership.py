@@ -1701,5 +1701,20 @@ end
         self.assertIn("kol_print_str(_kol_body)", code)
 
 
+    def test_loop_binding_can_shadow_a_moved_outer_local(self):
+        code = self.compile_source("""fn main()
+    let value = "outer string moved before loop"
+    let saved = value
+    for value in [1, 2]
+        print(value)
+    end
+    print(saved)
+end
+""")
+        self.assertIn("_kol_value = (KolStr){0};", code)
+        self.assertIn("kol_print_int(_kol_value)", code)
+        self.assertIn("kol_str_drop(_kol_saved)", code)
+
+
 if __name__ == "__main__":
     unittest.main()
