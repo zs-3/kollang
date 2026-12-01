@@ -2323,9 +2323,11 @@ class Codegen:
                     self.var_types[arm.names[1]] = "bool"
                     self._emit(f"bool {self._safe_c_name(arm.names[1])} = {sid}_ok{idx};")
             elif arm.kind == "receive":
-                ct, elem_key = next((c, k) for i, c, k in comm if i == idx)
-                if elem_key == "str":
-                    self._emit(f"kol_str_drop({sid}_v{idx});")
+                _ct, elem_key = next((c, k) for i, c, k in comm if i == idx)
+                # An unbound receive still transfers an owned value out of the
+                # channel; discard it with the same typed drop glue as locals.
+                for line in self._drop_owned_value(f"{sid}_v{idx}", elem_key):
+                    self._emit(line)
             for s_ in arm.body:
                 self._gen_statement(s_, cf, co, ok)
             self._pop_and_emit_cleanup()
