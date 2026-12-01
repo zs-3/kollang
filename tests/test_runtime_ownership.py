@@ -136,6 +136,15 @@ int main(void) {
     kol_map_si_set(&owned_map,
         kol_str_create("a long map key with heap storage"), 9);
     KolMap_si copied_map = kol_map_si_clone(&owned_map);
+    KolMap_si result_map = kol_map_si_create(2);
+    kol_map_si_set(&result_map, kol_str_create("owned map result key"), 42);
+    KolResult boxed_map_result = kol_result_ok_map(result_map);
+    assert(boxed_map_result.ok && boxed_map_result.val_ptr != NULL);
+    KolMap_si taken_result_map = kol_result_take_map(boxed_map_result);
+    KolStr result_lookup = kol_str_create("owned map result key");
+    assert(kol_map_si_get(&taken_result_map, result_lookup) == 42);
+    kol_str_drop(result_lookup);
+    kol_map_si_drop(&taken_result_map);
     KolStr map_lookup = kol_str_create("a long map key with heap storage");
     assert(kol_map_si_get(&owned_map, map_lookup) == 9);
     assert(kol_map_si_get(&copied_map, map_lookup) == 9);
