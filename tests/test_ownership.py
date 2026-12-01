@@ -1080,7 +1080,7 @@ fn main()
     print(fallback)
 end
 """)
-        self.assertIn("kol_opt_str_clone(_kol_present)", code)
+        self.assertIn("kol_str_clone(_kol_opt_1.value)", code)
         self.assertIn("kol_opt_str_drop(&_kol_present)", code)
         self.assertIn("kol_opt_str_drop(&_kol_opt_", code)
         self.assertIn("KolStr _kol_extracted", code)
