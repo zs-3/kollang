@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME = os.path.join(ROOT, "runtime")
 
 C_SOURCE = r"""
+#define KOL_USE_CONCURRENCY 1
 #include <assert.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -36,6 +37,11 @@ static TestObject *new_test_object(void) {
     object->marker = 42;
     kol_obj_init(&object->obj, 1, destroy_test_object);
     return object;
+}
+
+static void drop_test_object_pointer(void *value) {
+    TestObject *object = *(TestObject **)value;
+    kol_obj_release(object);
 }
 
 typedef struct WorkerArgs {
@@ -102,7 +108,31 @@ int main(void) {
     /* Test-only reclamation: production frozen objects remain immortal. */
     free(frozen);
 
-    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 2);
+    /* Typed channel buffers drop queued owning handles, but receive transfers
+       the buffered owner to the receiver without an extra retain/release. */
+    KolChannel *queued_channel = kol_channel_create_with_drop(
+        sizeof(TestObject *), 1, KOL_ELEM_PLAIN, drop_test_object_pointer
+    );
+    TestObject *queued = new_test_object();
+    kol_channel_send(queued_channel, &queued);
+    queued = NULL; /* ownership moved into the channel */
+    kol_obj_release(queued_channel);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 3);
+
+    KolChannel *received_channel = kol_channel_create_with_drop(
+        sizeof(TestObject *), 1, KOL_ELEM_PLAIN, drop_test_object_pointer
+    );
+    TestObject *sent = new_test_object();
+    kol_channel_send(received_channel, &sent);
+    sent = NULL;
+    TestObject *received = NULL;
+    assert(kol_channel_recv(received_channel, &received) == 1);
+    kol_obj_release(received_channel); /* queue is empty: receiver owns value */
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 3);
+    kol_obj_release(received);
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
+
+    assert(__atomic_load_n(&destroyed, __ATOMIC_RELAXED) == 4);
     return 0;
 }
 """
