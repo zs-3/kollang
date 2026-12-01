@@ -237,5 +237,29 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertNotIn(id(iteration_read), result)
 
 
+    def test_loop_liveness_converges_beyond_eight_iterations(self):
+        analysis = OwnershipLiveness()
+        calls = []
+
+        def add_one_live_name(body, live_out, in_loop):
+            calls.append(set(live_out))
+            result = set(live_out)
+            if len(result) < 12:
+                result.add(f"loop_value_{len(result)}")
+            return result
+
+        # Model a nested control-flow transfer that reveals one additional
+        # live name per fixed-point round. The result must not depend on a
+        # hard-coded iteration limit.
+        analysis._block = add_one_live_name
+        result = analysis._stmt(
+            WhileStmt(condition=IntLit(value=1), body=[]),
+            set(),
+            in_loop=False,
+        )
+        self.assertEqual(len(result), 12)
+        self.assertGreater(len(calls), 8)
+
+
 if __name__ == "__main__":
     unittest.main()
