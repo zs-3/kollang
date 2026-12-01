@@ -1347,7 +1347,14 @@ class Codegen:
             self.loop_arena_depths.append(len(self.active_arena_vars))
             self._push_scope()
             cond = self._gen_expr(stmt.condition)
-            self._emit(f"if (!({cond})) break;")
+            self._emit(f"if (!({cond})) {{")
+            self.indent_level += 1
+            # The condition is evaluated inside the per-iteration scope. Its
+            # temporaries must be released on the implicit condition-false exit.
+            self._emit_loop_scope_cleanups()
+            self._emit("break;")
+            self.indent_level -= 1
+            self._emit("}")
             for s in stmt.body:
                 self._gen_statement(s, current_fn_fallible)
             self._pop_and_emit_cleanup()
