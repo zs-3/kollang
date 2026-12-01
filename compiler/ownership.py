@@ -86,6 +86,15 @@ class OwnershipPlanner:
             return OwnershipLayout(type_key, "shared_handle", "KolChannel*", "kol_obj_retain", "kol_obj_release", True)
         if type_key.startswith("future_"):
             return OwnershipLayout(type_key, "shared_handle", "KolFuture*", "kol_obj_retain", "kol_obj_release", True)
+        if type_key.startswith("weak_"):
+            child = self.layout_key(type_key[5:], stack)
+            if child.kind != "shared_handle":
+                return OwnershipLayout(type_key, "opaque", "KolWeak", "unsupported_clone", "unsupported_drop", False)
+            return OwnershipLayout(
+                type_name=f"weak({child.type_name})", kind="weak_handle", c_type="KolWeak",
+                clone_op="kol_weak_clone", drop_op="kol_weak_drop_value",
+                owns_resources=True, element=child,
+            )
         return self.layout_name(type_key, stack)
 
     def layout(self, annotation: Optional[TypeAnnotation], stack: Tuple[str, ...] = ()) -> OwnershipLayout:
@@ -122,6 +131,20 @@ class OwnershipPlanner:
         if name in _SHARED:
             c_type = _SHARED[name]
             return OwnershipLayout(name, "shared_handle", c_type, "kol_obj_retain", "kol_obj_release", True)
+        if name == "weak":
+            args = tuple(generic_args)
+            child = self.layout(args[0], stack) if args else self.layout_name("any", stack)
+            if child.kind != "shared_handle":
+                return OwnershipLayout(
+                    type_name=f"weak({child.type_name})", kind="opaque", c_type="KolWeak",
+                    clone_op="unsupported_clone", drop_op="unsupported_drop", owns_resources=False,
+                    element=child,
+                )
+            return OwnershipLayout(
+                type_name=f"weak({child.type_name})", kind="weak_handle", c_type="KolWeak",
+                clone_op="kol_weak_clone", drop_op="kol_weak_drop_value",
+                owns_resources=True, element=child,
+            )
         if name == "list":
             args = tuple(generic_args)
             child = self.layout(args[0], stack) if args else self.layout_name("any", stack)
