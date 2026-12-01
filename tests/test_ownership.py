@@ -666,7 +666,24 @@ end
         self.assertIn("kol_arena_init(&_kol_arena_scratch", code)
         self.assertIn("kol_mem_alloc(32)", code)
         self.assertIn("kol_mem_free(_kol_buffer)", code)
-        self.assertIn("kol_arena_free(&_kol_arena_scratch)", code)
+        self.assertIn("kol_arena_free(&_kol_arena_scratch_1)", code)
+
+    def test_arena_escape_validator_recognizes_parsed_memory_calls(self):
+        source = """fn main()
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+        end
+    end arena scratch
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        arena = ast.declarations[0].body[0]
+        self.assertIsInstance(arena, ArenaStmt)
+        self.assertIsInstance(arena.body[0], SystemBlock)
+        memory_call = arena.body[0].body[0].value
+        self.assertTrue(Codegen._is_mem_call(memory_call, {"alloc"}))
+        self.assertTrue(Codegen._arena_expr_has_allocation(memory_call))
 
     def test_arena_rejects_returned_pointer(self):
         with self.assertRaises(KolError):
