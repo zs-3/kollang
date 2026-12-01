@@ -685,6 +685,27 @@ end
         self.assertTrue(Codegen._is_mem_call(memory_call, {"alloc"}))
         self.assertTrue(Codegen._arena_expr_has_allocation(memory_call))
 
+    def test_arena_validator_rejects_direct_return_escape(self):
+        source = """fn leak() -> ptr
+    arena scratch
+        system
+            let buffer = mem.alloc(32)
+        end
+        return buffer
+    end arena scratch
+end
+
+fn main()
+    let ignored = leak()
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        leak_fn = ast.declarations[0]
+        arena = leak_fn.body[0]
+        codegen = Codegen("ownership_test.kol")
+        with self.assertRaises(KolError):
+            codegen._validate_arena_escapes(arena.body, set())
+
     def test_arena_rejects_returned_pointer(self):
         with self.assertRaises(KolError):
             self.compile_source("""fn leak() -> ptr
