@@ -5,6 +5,7 @@ from compiler.ownership import OwnershipPlanner, OwnershipMode, StoreAction, Own
 from compiler.lexer import Lexer
 from compiler.parser import Parser
 from compiler.codegen import Codegen
+from compiler.errors import KolError
 
 
 def ann(name, *args):
@@ -611,6 +612,55 @@ end
         self.assertIn("_kol_clone_elem_weak_channel_int", code)
         self.assertIn("_kol_drop_elem_weak_channel_int", code)
         self.assertIn("kol_weak_drop_value(*(KolWeak*)value)", code)
+
+    def test_tail_match_without_wildcard_panics_on_unmatched_value(self):
+        code = self.compile_source("""fn choose(value: int) -> int
+    match value
+        1 -> 10
+    end
+end
+
+fn main()
+    print(choose(1))
+end
+""")
+        self.assertIn('kol_rt_panic("non-exhaustive match in return position");', code)
+        self.assertIn("} else {", code)
+
+    def test_tail_match_with_wildcard_is_exhaustive(self):
+        code = self.compile_source("""fn choose(value: int) -> int
+    match value
+        1 -> 10
+        _ -> 20
+    end
+end
+
+fn main()
+    print(choose(1))
+end
+""")
+        self.assertNotIn("non-exhaustive match in return position", code)
+
+    def test_freeze_builtins_accept_shared_handles_and_emit_runtime_calls(self):
+        code = self.compile_source("""fn main()
+    let owner = channel(int)
+    let weak_owner = weak(owner)
+    print(freeze(owner))
+    print(is_frozen(owner))
+    print(weak_is_alive(weak_owner))
+end
+""")
+        self.assertIn("kol_obj_freeze((void*)(_kol_owner))", code)
+        self.assertIn("kol_obj_is_frozen((void*)(_kol_owner))", code)
+        self.assertIn("kol_weak_is_alive(_kol_weak_owner)", code)
+
+    def test_freeze_rejects_non_shared_values(self):
+        with self.assertRaises(KolError):
+            self.compile_source("""fn main()
+    let text = "ordinary value"
+    freeze(text)
+end
+""")
 
     def test_method_implicit_return_clones_borrowed_field(self):
         code = self.compile_source("""type Box
