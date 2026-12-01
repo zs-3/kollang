@@ -1594,24 +1594,15 @@ class Codegen:
                     self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind, is_return=True)
                     continue
                 if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
-                    val = self._gen_expr(stmt)
-                    self._emit_defers()
-                    if is_fallible:
-                        if rt == "str": self._emit(f"return kol_result_ok_str({val});")
-                        elif rt == "float": self._emit(f"return kol_result_ok_float({val});")
-                        elif rt == "bool": self._emit(f"return kol_result_ok_bool({val});")
-                        else: self._emit(f"return kol_result_ok_int({val});")
-                    elif is_optional:
-                        if isinstance(stmt, NoneLit):
-                            if opt_ret_kind == "str": self._emit("return kol_opt_str_none();")
-                            elif opt_ret_kind == "float": self._emit("return kol_opt_float_none();")
-                            else: self._emit("return kol_opt_int_none();")
-                        else:
-                            if opt_ret_kind == "str": self._emit(f"return kol_opt_str_some({val});")
-                            elif opt_ret_kind == "float": self._emit(f"return kol_opt_float_some({val});")
-                            else: self._emit(f"return kol_opt_int_some({val});")
-                    else:
-                        self._emit(f"return {val};")
+                    # Route implicit tail expressions through the same ownership-aware
+                    # return lowering as an explicit `return`. This clones borrowed
+                    # fields/parameters and drops every other local before returning.
+                    self._gen_statement(
+                        ReturnStmt(value=stmt, location=stmt.location),
+                        current_fn_fallible=is_fallible,
+                        current_fn_optional=is_optional,
+                        opt_ret_kind=opt_ret_kind,
+                    )
                     continue
             self._gen_statement(stmt, current_fn_fallible=is_fallible, current_fn_optional=is_optional, opt_ret_kind=opt_ret_kind)
 
@@ -1678,9 +1669,10 @@ class Codegen:
         for idx, stmt in enumerate(body):
             if idx == len(body) - 1 and ret_type != "void" and not isinstance(stmt, ReturnStmt):
                 if not isinstance(stmt, (VarDecl, Assignment, IfStmt, ForStmt, WhileStmt, LoopStmt)):
-                    val = self._gen_expr(stmt)
-                    self._emit_defers()
-                    self._emit(f"return {val};")
+                    # Keep method tail returns consistent with explicit returns:
+                    # transfer local owners, clone borrowed fields/parameters,
+                    # and release unrelated locals.
+                    self._gen_statement(ReturnStmt(value=stmt, location=stmt.location))
                     continue
             self._gen_statement(stmt)
 
