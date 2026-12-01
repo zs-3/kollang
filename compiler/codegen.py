@@ -2759,7 +2759,7 @@ class Codegen:
             elif l_type == "str" and r_type == "str" and op in ("<", ">", "<=", ">="):
                 compare_expr = f"(kol_str_cmp({left}, {right}) {op} 0)"
             else:
-                compare_op = "!=" if op == "!=" else op
+                compare_op = "%" if op == "mod" else op
                 compare_expr = f"({left} {compare_op} {right})"
 
             # A comparison consumes values but does not become their owner.
