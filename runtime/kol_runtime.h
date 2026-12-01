@@ -107,7 +107,24 @@ typedef struct KolObj {
     int64_t refs;
     int64_t weak_refs;
     void (*destroy)(struct KolObj*);
+    struct KolObj* frozen_next;
 } KolObj;
+
+/* Frozen objects are intentionally immortal. Keep them reachable from a
+ * process root so leak detectors distinguish the specified lifetime from an
+ * unreachable allocation leak. Registration is rare and uses a tiny spin
+ * lock because freeze may be called by different worker threads. */
+static KolObj* kol_frozen_objects = NULL;
+static int kol_frozen_registry_lock = 0;
+
+static inline void kol_obj_register_frozen(KolObj* obj) {
+    while (__atomic_exchange_n(&kol_frozen_registry_lock, 1, __ATOMIC_ACQUIRE)) {
+        /* Contended only when multiple threads freeze simultaneously. */
+    }
+    obj->frozen_next = kol_frozen_objects;
+    kol_frozen_objects = obj;
+    __atomic_store_n(&kol_frozen_registry_lock, 0, __ATOMIC_RELEASE);
+}
 
 typedef struct KolWeak {
     KolObj* ptr;
@@ -118,6 +135,7 @@ static inline void kol_obj_init(KolObj* obj, int64_t refs,
     obj->refs = refs;
     obj->weak_refs = 1;
     obj->destroy = destroy;
+    obj->frozen_next = NULL;
 }
 
 static inline int64_t kol_weak_inc(int64_t* refs) {
@@ -166,13 +184,16 @@ static inline bool kol_obj_freeze(void* p) {
     if (!kol_mt) {
         if (*refs <= 0) return false;
         *refs = -1;
+        kol_obj_register_frozen((KolObj*)p);
         return true;
     }
     int64_t current = __atomic_load_n(refs, __ATOMIC_ACQUIRE);
     while (current > 0) {
         if (__atomic_compare_exchange_n(refs, &current, -1, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            kol_obj_register_frozen((KolObj*)p);
             return true;
+        }
     }
     return current < 0;
 }
