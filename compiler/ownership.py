@@ -189,6 +189,53 @@ class OwnershipPlanner:
                                   any(v.layout.owns_resources for v in variants), fields=variants)
         return OwnershipLayout(name, "opaque", name, "unsupported_clone", "unsupported_drop", False)
 
+    def is_sendable_key(self, type_key: str, stack: Tuple[str, ...] = ()) -> bool:
+        """Return whether a value can safely cross a task/channel boundary.
+
+        Raw pointers and opaque foreign values are local-only: copying their
+        bits does not transfer or share the pointed-to lifetime. Shared runtime
+        handles and weak handles have synchronized headers; value-owned
+        aggregates are transferable only when every nested field is.
+        """
+        if type_key in ("int", "float", "bool", "str", "void"):
+            return True
+        if type_key in ("ptr", "any"):
+            return False
+        if type_key.startswith(("channel_", "future_", "weak_")) or type_key in ("mutex", "atomic"):
+            return True
+        if type_key.startswith("list_"):
+            return self.is_sendable_key(type_key[5:], stack)
+        if type_key in stack:
+            return True
+        if type_key in self.types:
+            decl = self.types[type_key]
+            return all(
+                self.is_sendable_key(self._annotation_key(field.type_annot), stack + (type_key,))
+                for field in decl.fields
+            )
+        if type_key in self.enums:
+            enum = self.enums[type_key]
+            return all(
+                self.is_sendable_key(self._annotation_key(field.type_annot), stack + (type_key,))
+                for variant in enum.variants
+                for field in variant.fields
+            )
+        # Unknown/foreign layouts need explicit ownership hooks before they
+        # can be moved between execution contexts.
+        return False
+
+    @staticmethod
+    def _annotation_key(annotation: Optional[TypeAnnotation]) -> str:
+        if annotation is None:
+            return "int"
+        if annotation.name == "list":
+            inner = OwnershipPlanner._annotation_key(annotation.generic_args[0]) if annotation.generic_args else "int"
+            return f"list_{inner}"
+        if annotation.name in ("channel", "future", "weak"):
+            inner = OwnershipPlanner._annotation_key(annotation.generic_args[0]) if annotation.generic_args else "int"
+            return f"{annotation.name}_{inner}"
+        return annotation.name
+
     @staticmethod
     def _optional_ctype(inner: OwnershipLayout) -> str:
         if inner.type_name == "str":
@@ -196,6 +243,14 @@ class OwnershipPlanner:
         if inner.type_name == "float":
             return "KolOptFloat"
         return "KolOptInt"
+
+
+class ConcurrencyTier(str, Enum):
+    """How a value may cross a task/thread boundary."""
+
+    LOCAL = "local"
+    MOVED = "moved"
+    SHARED = "shared"
 
 
 class OwnershipMode(str, Enum):
