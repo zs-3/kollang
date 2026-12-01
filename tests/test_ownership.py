@@ -566,6 +566,27 @@ end
         self.assertIn("KolWeak _kol_ret_val = _kol_weak_owner;", code)
         self.assertIn("KolWeak _kol_expired = _kol_fn_make_weak();", code)
 
+    def test_weak_handles_clone_and_drop_in_structs_and_lists(self):
+        code = self.compile_source("""type Observer
+    target: weak(channel(int))
+end
+
+fn main()
+    let owner = channel(int)
+    let observer_ref = weak(owner)
+    let observer = Observer(target: observer_ref)
+    mut observers: [weak(channel(int))] = []
+    observers.push(observer_ref)
+    print(weak_is_alive(observer.target))
+    print(weak_is_alive(observers[0]))
+end
+""")
+        self.assertIn("kol_weak_clone(value.target)", code)
+        self.assertIn("kol_weak_drop_value(value->target)", code)
+        self.assertIn("_kol_clone_elem_weak_channel_int", code)
+        self.assertIn("_kol_drop_elem_weak_channel_int", code)
+        self.assertIn("kol_weak_drop_value(*(KolWeak*)value)", code)
+
     def test_method_implicit_return_clones_borrowed_field(self):
         code = self.compile_source("""type Box
     value: str
