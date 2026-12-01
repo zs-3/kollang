@@ -1072,8 +1072,11 @@ class Codegen:
                 self._emit(f"{counter}++;")
                 self.var_types[stmt.var_name] = elem_key
                 self._emit(f"{elem_ct} {self._safe_c_name(stmt.var_name)} = {tmp};")
-                if elem_key == "str":
-                    self.scope_stack[-1].append((stmt.var_name, "str"))
+                # A channel receive transfers the queued owner to this
+                # iteration. Any resource-bearing element must be released when
+                # the iteration scope exits (including break/continue paths).
+                if self._owns_value(elem_key):
+                    self.scope_stack[-1].append((stmt.var_name, elem_key))
                 for s_ in stmt.body:
                     self._gen_statement(s_, current_fn_fallible, current_fn_optional, opt_ret_kind)
                 self._pop_and_emit_cleanup()
