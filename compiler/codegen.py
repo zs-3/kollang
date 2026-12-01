@@ -1065,6 +1065,10 @@ class Codegen:
         elif isinstance(stmt, Assignment):
             if isinstance(stmt.target, Ident) and stmt.op == "=" and isinstance(stmt.value, BinOp) and stmt.value.op == "+":
                 if isinstance(stmt.value.left, Ident) and stmt.value.left.name == stmt.target.name and self.var_types.get(stmt.target.name) == "str":
+                    # This optimized append path still reads the old target.
+                    # Route that read through the moved-from validator before
+                    # emitting direct C that uses the target storage.
+                    self._gen_expr(stmt.value.left)
                     right_val = self._gen_expr(stmt.value.right)
                     target_safe = self._safe_c_name(stmt.target.name)
                     if self._is_borrowed_expr(stmt.value.right):
