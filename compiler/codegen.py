@@ -755,13 +755,16 @@ class Codegen:
                 if self._owns_value(target_key):
                     target_c = self._gen_expr(stmt.target)
                     value_c = self._gen_expr(stmt.value)
-                    if self._is_borrowed_expr(stmt.value):
+                    move_source = self._can_move_from_ident(stmt.value, "", target_key)
+                    if self._is_borrowed_expr(stmt.value) and not move_source:
                         value_c = self._value_clone_expr(value_c, target_key)
                     tmp = self._temp_var("assign_field")
                     self._emit(f"{self._ctype_of_key(target_key)} {tmp} = {value_c};")
                     for line in self._drop_owned_value(target_c, target_key):
                         self._emit(line)
                     self._emit(f"{target_c} = {tmp};")
+                    if move_source:
+                        self._zero_moved_source(stmt.value.name, target_key)
                     return
 
             if stmt.op == "=" and isinstance(stmt.target, IndexExpr):
@@ -774,13 +777,16 @@ class Codegen:
                     slot = self._temp_var("array_slot")
                     self._emit(f"{self._ctype_of_key(elem_key)} *{slot} = ({self._ctype_of_key(elem_key)}*)kol_array_get(&{arr_c}, (size_t)({idx_c}), \"{self.filename}\", {line_no});")
                     value_c = self._gen_expr(stmt.value)
-                    if self._is_borrowed_expr(stmt.value):
+                    move_source = self._can_move_from_ident(stmt.value, "", elem_key)
+                    if self._is_borrowed_expr(stmt.value) and not move_source:
                         value_c = self._value_clone_expr(value_c, elem_key)
                     tmp = self._temp_var("assign_element")
                     self._emit(f"{self._ctype_of_key(elem_key)} {tmp} = {value_c};")
                     for line in self._drop_owned_value(f"*{slot}", elem_key):
                         self._emit(line)
                     self._emit(f"*{slot} = {tmp};")
+                    if move_source:
+                        self._zero_moved_source(stmt.value.name, elem_key)
                     return
 
             target = self._gen_expr(stmt.target)
@@ -1435,9 +1441,12 @@ class Codegen:
                         self.list_type_hint = field_key
                     val_c = self._gen_expr(arg_expr)
                     self.list_type_hint = None
-                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key):
+                    move_source = self._can_move_from_ident(arg_expr, decl.name, field_key)
+                    if self._is_borrowed_expr(arg_expr) and self._owns_value(field_key) and not move_source:
                         val_c = self._value_clone_expr(val_c, field_key)
                     self._emit(f"{safe_decl_name}.{arg_name} = {val_c};")
+                    if move_source:
+                        self._zero_moved_source(arg_expr.name, field_key)
             else:
                 if isinstance(decl.value, ListExpr) and type_key.startswith("list"):
                     self.list_type_hint = type_key
