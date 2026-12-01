@@ -18,6 +18,9 @@ This file records the design contract and implementation status for the memory-m
 - Structs recursively clone/drop resource-bearing fields.
 - Enums operate only on the active payload.
 - Lists use typed element clone/drop callbacks.
+- String-key maps have explicit ownership: insertion takes keys, duplicate-key replacement drops the incoming key, and map clone/drop recursively own key allocations.
+- Optional strings have explicit payload clone/drop operations and generated field/parameter/local handling.
+- Fallible results carry scalar/string/list/map/pointer/handle values directly and transfer arbitrary aggregates through typed result boxes; error strings are dropped when consumed by `or`.
 - Recursive layouts use named helper/prototype edges.
 - Trivial values copy; raw pointers do not own pointees.
 - Opaque foreign types require explicit ownership/sendability integration; they must not be silently deep-cloned or sent across tasks.
@@ -33,7 +36,7 @@ The runtime implementation on `main` already includes:
 - Shared runtime handle types for channels/futures/mutexes/atomics; ordinary strings and local aggregates remain value-owned.
 - No cycle collector. Strong cycles remain a documented leak; use weak edges to break them.
 
-Runtime ownership tests cover final release, weak-upgrade races, freeze, typed channel-buffer destruction/receive transfer, and unawaited future-result cleanup. These tests are not a substitute for the complete application sanitizer sweep.
+Runtime ownership tests cover final release, weak-upgrade races, freeze, typed channel-buffer destruction/receive transfer, unawaited future-result cleanup, map clone/drop, fallible error cleanup, and generic typed result boxes. A full application sanitizer sweep at commit `f08a8edc464c53b32837ce197fc89ce9ca1962ca` passed: ASan 125 clean targets (3 Python scripts not applicable) and TSan 9 clean targets. The following workflow change removes `continue-on-error` so sanitizer failures now fail CI.
 
 ## Arenas and task boundaries
 
@@ -47,7 +50,7 @@ Runtime ownership tests cover final release, weak-upgrade races, freeze, typed c
 
 **Implemented foundations; not yet launch-complete.**
 
-Current `main` has recursive ownership metadata/glue, value-owned strings, explicit temporary cleanup, last-use move lowering, task/channel ownership support, signed shared-object and weak-reference runtime, arena region cleanup/escape checks, and sendability checks. Regression coverage and CI are active.
+Current `main` has recursive ownership metadata/glue, value-owned strings, explicit temporary cleanup, last-use move lowering, map and optional-string ownership, typed fallible result boxes, explicit handling checks for fallible calls, task/channel ownership support, signed shared-object and weak-reference runtime, arena region cleanup/escape checks, and sendability checks. Regression coverage and CI are active.
 
 ## Required launch gates
 
