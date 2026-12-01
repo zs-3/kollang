@@ -265,13 +265,42 @@ class SharedObjectRuntimeTests(unittest.TestCase):
             with open(source, "w", encoding="utf-8") as handle:
                 handle.write(C_SOURCE)
             built = subprocess.run(
-                [compiler, "-std=gnu11", "-O2", "-pthread", "-I", RUNTIME,
-                 source, "-o", binary],
+                [compiler, "-std=gnu11", "-O1", "-g", "-pthread",
+                 "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                 "-I", RUNTIME, source, "-o", binary],
                 capture_output=True, text=True,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
-            env = os.environ.copy()\n            env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"\n            env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"\n            result = subprocess.run([binary], capture_output=True, text=True, timeout=30, env=env)
+            env = os.environ.copy()
+            env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"
+            env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
+            result = subprocess.run([binary], capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+
+    def test_threaded_ownership_runtime_under_tsan(self):
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if not compiler:
+            self.skipTest("no C compiler available")
+        with tempfile.TemporaryDirectory() as temp:
+            source = os.path.join(temp, "weak_runtime_tsan.c")
+            binary = os.path.join(temp, "weak_runtime_tsan")
+            with open(source, "w", encoding="utf-8") as handle:
+                handle.write(C_SOURCE)
+            built = subprocess.run(
+                [compiler, "-std=gnu11", "-O1", "-g", "-pthread",
+                 "-fsanitize=thread", "-fno-omit-frame-pointer",
+                 "-I", RUNTIME, source, "-o", binary],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            env = os.environ.copy()
+            env["TSAN_OPTIONS"] = "halt_on_error=1:exitcode=87"
+            result = subprocess.run(
+                [binary], capture_output=True, text=True, timeout=45, env=env
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("ThreadSanitizer: data race", result.stderr)
 
 
 if __name__ == "__main__":
