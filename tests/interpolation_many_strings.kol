@@ -1,0 +1,8 @@
+fn make_label() -> str
+    return "a separate generated string value"
+end
+
+fn main()
+    let text = "{make_label()}|{make_label()}|{make_label()}|{make_label()}|{make_label()}"
+    print(text)
+end
