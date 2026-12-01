@@ -2763,12 +2763,44 @@ class Codegen:
                 compare_expr = f"({left} {compare_op} {right})"
 
             # A comparison consumes values but does not become their owner.
-            # Materialize the boolean before releasing any fresh owned operand.
+            # Some expression lowerings already return an owned C temporary;
+            # raw calls/literals must first be materialized so cleanup never
+            # evaluates the source expression a second time.
             owned_operands = []
-            if self._owns_value(l_type) and not self._is_borrowed_expr(expr.left):
-                owned_operands.append((left, l_type))
-            if self._owns_value(r_type) and not self._is_borrowed_expr(expr.right):
-                owned_operands.append((right, r_type))
+            for side, node, value_expr, value_key in (
+                ("left", expr.left, left, l_type),
+                ("right", expr.right, right, r_type),
+            ):
+                if not self._owns_value(value_key) or self._is_borrowed_expr(node):
+                    continue
+                raw_owned = isinstance(node, (StrLit, StrInterp, PipeExpr, ChannelExpr))
+                if isinstance(node, CallExpr):
+                    has_owned_args = any(
+                        self._owns_value(self._infer_expr_type(arg)) and not self._is_borrowed_expr(arg)
+                        for arg in node.args
+                    )
+                    raw_owned = not has_owned_args
+                elif isinstance(node, MethodCallExpr):
+                    has_owned_args = any(
+                        self._owns_value(self._infer_expr_type(arg)) and not self._is_borrowed_expr(arg)
+                        for arg in node.args
+                    )
+                    owned_receiver = (
+                        self._owns_value(self._infer_expr_type(node.object))
+                        and not self._is_borrowed_expr(node.object)
+                    )
+                    raw_owned = not (has_owned_args or owned_receiver)
+                elif isinstance(node, AwaitExpr):
+                    raw_owned = isinstance(node.task_expr, CallExpr)
+                if raw_owned:
+                    temp = self._temp_var(f"compare_{side}")
+                    self._emit(f"{self._ctype_of_key(value_key)} {temp} = {value_expr};")
+                    value_expr = temp
+                    if side == "left":
+                        left = temp
+                    else:
+                        right = temp
+                owned_operands.append((value_expr, value_key))
             if owned_operands and op in ("==", "!=", "<", ">", "<=", ">="):
                 result = self._temp_var("compare")
                 self._emit(f"bool {result} = !!({compare_expr});")
