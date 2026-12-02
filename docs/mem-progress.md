@@ -77,3 +77,13 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 - All jobs green for parser/AST `mut` parameter representation at commit `5a54cd114e1b02067793cfa7737236d1fa3ad272`.
 - CI benchmark output reports Kol compile time for `fibonacci.kol` as **174 ms** on the GitHub runner; this is not the requested list-parameter memory benchmark and must not be compared to the 4.2 ms / 6.1 ms values.
 - The dedicated parameter UAF reproducers are not yet present; current sanitizer sweep does not establish their safety.
+
+
+## Step 1b — reject collection mutation through immutable bindings
+
+- Codegen now tracks mutable local/global bindings and restores mutability with lexical scopes.
+- List mutators (`push`, `pop`, `reverse`, `sort`) and field/index assignment diagnose immutable roots with source location and a `mut` hint.
+- Read-only list parameters are rejected when their body attempts mutation, preventing the known shallow-copy reallocation path from being used implicitly.
+- Regression tests cover immutable local mutation, mutable local mutation, readonly list parameters, and index assignment.
+- This is the compile-time guard portion of Step 1. Explicit `mut` parameter pointer ABI and duplicate-alias checking are not yet implemented; do not treat this checkpoint as complete.
+- CI will validate this commit before the next ownership step.

@@ -1767,5 +1767,41 @@ end
         self.assertFalse(inspect.params[0].is_mut)
         self.assertEqual(grow.params[0].name, "xs")
 
+    def test_collection_mutation_requires_mut_binding(self):
+        with self.assertRaisesRegex(KolError, "cannot call mutating method 'push\(\)' through immutable binding 'values'") as caught:
+            self.compile_source("""fn main()
+    let values: [int] = [1]
+    values.push(2)
+end
+""")
+        self.assertIn("declare 'values' with 'mut'", caught.exception.hint)
+
+    def test_mut_local_collection_can_be_mutated(self):
+        code = self.compile_source("""fn main()
+    mut values: [int] = [1]
+    values.push(2)
+end
+""")
+        self.assertIn("kol_array_push(&_kol_values", code)
+
+    def test_readonly_collection_parameter_cannot_be_mutated(self):
+        with self.assertRaisesRegex(KolError, "immutable binding 'values'"):
+            self.compile_source("""fn grow(values: [int])
+    values.push(2)
+end
+fn main()
+    mut values: [int] = [1]
+    grow(values)
+end
+""")
+
+    def test_field_and_index_assignment_require_mut_binding(self):
+        with self.assertRaisesRegex(KolError, "assign to a field or index through immutable binding 'values'"):
+            self.compile_source("""fn main()
+    let values: [int] = [1]
+    values[0] = 3
+end
+""")
+
 if __name__ == "__main__":
     unittest.main()

@@ -71,12 +71,15 @@ class Codegen:
         self.fallible_result_context: int = 0
         self.ownership_planner = OwnershipPlanner()
         self.global_mut_vars: Set[str] = set()
+        self.mutable_vars: Set[str] = set()
+        self.scope_mutability_stack: List[Set[str]] = []
         self.concurrent_callable_keys: Set[str] = set()
         self.current_fn_concurrent: bool = False
         self.current_fn_param_names: Set[str] = set()
 
     def _push_scope(self):
         self.scope_stack.append([])
+        self.scope_mutability_stack.append(set(self.mutable_vars))
         self.scope_var_type_stack.append(dict(self.var_types))
         self.scope_moved_state_stack.append(set(self.moved_owned_vars))
         self.scope_binding_names_stack.append(set())
@@ -95,6 +98,7 @@ class Codegen:
         # (including a borrowed loop/pattern binding with no destructor) that
         # shadows an outer name must restore the outer moved state at scope exit.
         entry_moved = self.scope_moved_state_stack.pop() if self.scope_moved_state_stack else set()
+        entry_mutability = self.scope_mutability_stack.pop() if self.scope_mutability_stack else set()
         binding_names = (
             self.scope_binding_names_stack.pop()
             if self.scope_binding_names_stack else
@@ -107,6 +111,7 @@ class Codegen:
                 self.moved_owned_vars.discard(name)
         if self.scope_var_type_stack:
             self.var_types = self.scope_var_type_stack.pop()
+        self.mutable_vars = entry_mutability
 
     def _pop_scope_without_cleanup(self):
         if not self.scope_stack:
@@ -231,6 +236,22 @@ class Codegen:
         safe_name = var_name if var_name.startswith("_kol_") else self._safe_c_name(var_name)
         for line in self._release_lines(safe_name, type_key):
             self._emit(line)
+
+    @staticmethod
+    def _root_binding_name(expr: ASTNode) -> Optional[str]:
+        """Return the binding owning a field/index receiver, if any."""
+        while isinstance(expr, (FieldAccess, IndexExpr)):
+            expr = expr.target
+        return expr.name if isinstance(expr, Ident) else None
+
+    def _require_mutable_binding(self, name: str, location, operation: str):
+        if name == "self" or name in self.mutable_vars:
+            return
+        raise KolError(
+            f"cannot {operation} through immutable binding '{name}'",
+            location,
+            hint=f"declare '{name}' with 'mut' or pass it to a 'mut' parameter",
+        )
 
     def _is_borrowed_expr(self, e: ASTNode) -> bool:
         """True when evaluating e yields a value some variable still owns."""
@@ -1214,6 +1235,10 @@ class Codegen:
         elif isinstance(stmt, Assignment):
             if isinstance(stmt.target, Ident):
                 self._check_concurrent_global_access(stmt.target)
+            if isinstance(stmt.target, (FieldAccess, IndexExpr)):
+                root_name = self._root_binding_name(stmt.target)
+                if root_name and root_name in self.var_types:
+                    self._require_mutable_binding(root_name, stmt.target.location, "assign to a field or index")
             if isinstance(stmt.target, Ident) and stmt.op == "=" and isinstance(stmt.value, BinOp) and stmt.value.op == "+":
                 if isinstance(stmt.value.left, Ident) and stmt.value.left.name == stmt.target.name and self.var_types.get(stmt.target.name) == "str":
                     # This optimized append path still reads the old target.
@@ -1891,6 +1916,7 @@ class Codegen:
                     else: c_type = "int64_t"
 
             self.var_types[decl.name] = type_key
+            self.mutable_vars.discard(decl.name)
             safe_name = self._safe_c_name(decl.name)
             val_c = self._gen_expr(decl.value) if decl.value else "0"
             if c_type == "KolStr":
@@ -2051,6 +2077,10 @@ class Codegen:
                         type_key = "list_int"
 
         self.var_types[decl.name] = type_key
+        if decl.is_mut:
+            self.mutable_vars.add(decl.name)
+        else:
+            self.mutable_vars.discard(decl.name)
         self.moved_owned_vars.discard(decl.name)
         safe_decl_name = self._safe_c_name(decl.name)
 
@@ -2158,6 +2188,8 @@ class Codegen:
         saved_last_uses = self.last_use_expr_ids
         saved_branch_alternatives = self.branch_alternative_expr_ids
         saved_moved_vars = self.moved_owned_vars
+        saved_mutable_vars = self.mutable_vars
+        self.mutable_vars = set(self.global_mut_vars) | {p.name for p in decl.params if p.is_mut}
         liveness = OwnershipLiveness()
         self.last_use_expr_ids = liveness.analyze(decl.body)
         self.branch_alternative_expr_ids = set(liveness.branch_alternative_uses)
@@ -2252,6 +2284,7 @@ class Codegen:
         self.last_use_expr_ids = saved_last_uses
         self.branch_alternative_expr_ids = saved_branch_alternatives
         self.moved_owned_vars = saved_moved_vars
+        self.mutable_vars = saved_mutable_vars
         self.current_fn_concurrent = saved_concurrent
         self.current_fn_param_names = saved_param_names
         self.var_types = saved_var_types
@@ -3660,6 +3693,10 @@ class Codegen:
             return f"kol_channel_create_with_drop(sizeof({ct}), {cap}, KOL_ELEM_PLAIN, {drop_fn})"
 
         if isinstance(expr, MethodCallExpr):
+            if expr.method_name in {"push", "pop", "reverse", "sort"}:
+                root_name = self._root_binding_name(expr.object)
+                if root_name and root_name in self.var_types:
+                    self._require_mutable_binding(root_name, expr.location, "call mutating method '" + expr.method_name + "()'")
             if self.in_system_block and isinstance(expr.object, Ident) and expr.object.name == "mem":
                 m_name = expr.method_name
                 arg_strs = [self._gen_expr(a) for a in expr.args]
