@@ -37,7 +37,7 @@ fn main()
     mut values: [int] = [1, 2, 3, 4, 5]
     mut i = 0
     mut total = 0
-    while i < 15000
+    while i < 50000
         let copied = clone_push(values)
         total = total + copied.len()
         i = i + 1
@@ -48,7 +48,7 @@ end
 
 CASES = {
     "readonly list parameter, 200k calls": ("memory_list_read", READ_SOURCE, "1000000"),
-    "list clone/push/drop, 15k calls": ("memory_list_clone_push", CLONE_SOURCE, "90000"),
+    "list clone/push/drop, 50k calls": ("memory_list_clone_push", CLONE_SOURCE, "300000"),
 }
 
 

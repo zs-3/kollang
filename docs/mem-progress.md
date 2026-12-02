@@ -4185,3 +4185,15 @@ class Codegen:
 - Added a repeatable ARC-vs-main benchmark harness with two workloads: 200k readonly list parameter calls and 15k list clone/push/drop iterations. It checks output correctness, warms up once, records seven runtime samples, reports median/min/max and generated C parameter signatures, and writes JSON/Markdown reports.
 - CI fetches the preserved `mem-phase0` branch as ARC baseline and runs the same sources/toolchain against both trees. The benchmark is included in the main workflow and artifact upload.
 - No allocator/arena/slab/single-allocation-string/static-literal optimization is being introduced without measured evidence. Results pending CI.
+
+
+### Step 4 validation — ownership test runner
+
+- Workflow [46850891333](https://github.com/zs-3/kollang/actions/runs/46850891333), commit `96efb094f2f58c2e9c3ca06dc92b5a0e03c0bccd`: main suite and ownership tests passed, std suite passed, ASan/TSan passed, benchmark job passed. Runner integration is green.
+
+### Step 5 initial measured comparison (CI, 7 samples after warm-up)
+
+- ARC baseline `mem-phase0` commit `484a989186ec2744fd63a0f1a2f01cf962184e59`; main commit `96efb094f2f58c2e9c3ca06dc92b5a0e03c0bccd`.
+- Read-only list parameter, 200k calls: ARC **0.752 ms** median, main **0.663 ms**, main/ARC **0.882x** (about 12% faster).
+- List clone/push/drop, 15k calls: ARC **1.268 ms**, main **1.260 ms**, main/ARC **0.994x** (effectively equal; no slowdown reproduced).
+- Generated C changes from by-value `kol_array_t xs` to `const kol_array_t *xs`. These measured workloads show no 4.2→6.1 ms regression. Increasing clone/push to 50k calls to match the reported ~4 ms scale for a further controlled measurement; no allocator optimization is justified by these results.
