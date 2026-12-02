@@ -3,7 +3,7 @@ import sys
 import os
 import subprocess
 import shutil
-from typing import List
+from typing import List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
