@@ -4160,3 +4160,13 @@ class Codegen:
 
 - Added targeted lowering for `let s = s + "x"`: evaluate against the old binding, store in a distinct C owner, drop the old local, and restore C-name mapping at scope exit.
 - Added a generated-C regression. CI pending.
+
+
+## Step 3 validation — same-scope shadowing
+
+- CI run [46848445771](https://github.com/zs-3/kollang/actions/runs/46848445771), commit `1fe89df3f3a482507148cb04bb192970a50d6126`: main suite **99/99**, std suite **24/24**, ownership/liveness tests passed, ASan/TSan passed, benchmark workflow passed.
+- The generated-C test verifies the new owner has a distinct C name and both old and new string owners receive exactly one drop. Adding a runtime output test now.
+
+## Step 4 — test runner integration
+
+- Pending: discover all `tests/test_ownership*.py` plus `tests/test_runtime_ownership.py` from `tests/run_tests.py`, and make the ownership tests importable when invoked directly.
