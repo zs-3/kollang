@@ -1870,6 +1870,36 @@ end
         self.assertIn("kol_str_drop(_kol_s);", code)
         self.assertIn("kol_str_drop(_kol_shadow_str_", code)
 
+    def test_all_mutating_collection_methods_require_mut_binding(self):
+        # Keep the checker table in sync with the mutating method lowering:
+        # each operation must be rejected before codegen can mutate an
+        # immutable descriptor, regardless of whether it returns a value.
+        operations = ("push(2)", "pop()", "reverse()", "sort()")
+        for operation in operations:
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(
+                    KolError,
+                    "cannot call mutating method .* through immutable binding 'values'",
+                ) as caught:
+                    self.compile_source(f"""fn main()
+    let values: [int] = [1, 2]
+    values.{operation}
+end
+""")
+                self.assertIn("declare 'values' with 'mut'", caught.exception.hint)
+
+    def test_all_mutating_collection_methods_accept_mut_binding(self):
+        operations = ("push(2)", "pop()", "reverse()", "sort()")
+        for operation in operations:
+            with self.subTest(operation=operation):
+                code = self.compile_source(f"""fn main()
+    mut values: [int] = [1, 2]
+    values.{operation}
+end
+""")
+                self.assertIn("_kol_values", code)
+
+
 if __name__ == "__main__":
     unittest.main()
 
