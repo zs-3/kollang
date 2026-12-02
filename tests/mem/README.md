@@ -24,3 +24,8 @@ these separately from the ordinary suite without weakening existing tests.
 
 Never remove or weaken these fixtures to make a gate pass. Fixed defects must
 continue to pass output checks and sanitizer checks.
+
+| (q) list parameter reallocation | Mutating a list parameter with many pushes, then reading caller length | Caller descriptor must be updated through pointer borrow |
+| (r) string-list parameter reallocation | Mutating a string-list parameter with many owned strings, then reading caller length | Descriptor and element ownership remain valid |
+| (s) readonly list parameter mutation | Mutating a non-`mut` list parameter | Fixture is an expected compile error; sanitizer must not run generated C |
+| (t) readonly string-list parameter mutation | Mutating a non-`mut` string-list parameter | Fixture is an expected compile error; sanitizer must not run generated C |

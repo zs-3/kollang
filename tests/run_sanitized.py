@@ -12,14 +12,21 @@ def classify(out,err,rc):
     if "WARNING: ThreadSanitizer" in s or "ThreadSanitizer: data race" in s: return "race"
     return "runtime-error" if rc else "clean"
 
+def _expects_compile_error(path):
+    first=path.read_text(encoding="utf-8").splitlines()[:1]
+    return bool(first and first[0].strip()=="// EXPECT_COMPILE_ERROR")
+
 def normal(path,timeout):
     expected=path.with_suffix(".expected")
+    expects_error=_expects_compile_error(path)
     first=path.read_text(encoding="utf-8").splitlines()[:1]
     cmd=[sys.executable,str(path)] if first and first[0].startswith("#!") else [sys.executable,str(ROOT/"kol.py"),"run",str(path)]
     try: p=subprocess.run(cmd,cwd=ROOT,text=True,errors="replace",capture_output=True,timeout=timeout)
     except subprocess.TimeoutExpired: return {"status":"timeout","stdout":""}
     actual=p.stdout.strip()
-    status=("compile-or-runtime-error" if p.returncode else
+    status=("expected-compile-error" if p.returncode and expects_error else
+            "unexpected-compile-success" if not p.returncode and expects_error else
+            "compile-or-runtime-error" if p.returncode else
             "output-mismatch" if expected.exists() and actual!=expected.read_text(encoding="utf-8").strip() else
             "pass" if expected.exists() else "no-expected-file")
     return {"status":status,"stdout":actual,"detail":p.stderr[-4000:]}
@@ -34,7 +41,7 @@ def sanitized(path,mode,timeout):
     env.setdefault("TSAN_OPTIONS","halt_on_error=0:exitcode=87")
     with tempfile.TemporaryDirectory(prefix="kol-san-") as td:
         b=subprocess.run([sys.executable,str(ROOT/"kol.py"),"build",str(path)],cwd=td,env=env,text=True,errors="replace",capture_output=True,timeout=timeout)
-        if b.returncode: return {"status":"compile-error","detail":(b.stdout+b.stderr)[-5000:]}
+        if b.returncode: return {"status":"expected-compile-error" if _expects_compile_error(path) else "compile-error","detail":(b.stdout+b.stderr)[-5000:]}
         try: p=subprocess.run([str(pathlib.Path(td)/path.stem)],cwd=td,env=env,text=True,errors="replace",capture_output=True,timeout=timeout)
         except subprocess.TimeoutExpired: return {"status":"timeout","detail":"sanitized execution timed out"}
         return {"status":classify(p.stdout,p.stderr,p.returncode),"exit":p.returncode,"stdout":p.stdout,"detail":p.stderr[-7000:]}
@@ -63,5 +70,5 @@ def main():
         c=Counter(x["status"] for x in results if x["mode"]==mode)
         print(mode+": "+", ".join(f"{k}={v}" for k,v in sorted(c.items())))
     print("Detailed results:",out)
-    return int(any(x["status"] not in ("clean","not-applicable-script") for x in results))
+    return int(any(x["status"] not in ("clean","not-applicable-script","expected-compile-error") or (x.get("normal") and x["normal"]["status"] not in ("pass","no-expected-file","expected-compile-error")) for x in results))
 if __name__=="__main__": raise SystemExit(main())

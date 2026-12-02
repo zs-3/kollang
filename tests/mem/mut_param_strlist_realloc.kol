@@ -1,0 +1,11 @@
+fn grow_strings(mut xs: [str])
+    for i in 0..256
+        xs.push("owned string payload that forces string-list storage growth")
+    end
+end
+
+fn main()
+    mut values: [str] = ["caller-owned original string"]
+    grow_strings(values)
+    print(values.len())
+end

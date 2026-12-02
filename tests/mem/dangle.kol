@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR
+fn append_items(xs: [int])
+    xs.push(7)
+end
+
+fn main()
+    mut values: [int] = [1]
+    append_items(values)
+    print(values.len())
+end

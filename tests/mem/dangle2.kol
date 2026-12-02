@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR
+fn append_strings(xs: [str])
+    xs.push("heap-owned string added through a readonly parameter")
+end
+
+fn main()
+    mut values: [str] = ["caller-owned initial string"]
+    append_strings(values)
+    print(values.len())
+end

@@ -1,0 +1,11 @@
+fn grow(mut xs: [int])
+    for i in 0..2048
+        xs.push(i)
+    end
+end
+
+fn main()
+    mut values: [int] = [99]
+    grow(values)
+    print(values.len())
+end
