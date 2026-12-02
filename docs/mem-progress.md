@@ -66,7 +66,7 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 
 ### Step 1a — represent mutable parameters in the parser/AST
 - Added the parameter-level `mut` marker to `Param` and parser handling for ordinary and extern function declarations.
-- Added a regression that checks mutable and read-only parameter modifiers survive parsing.
+- Added a regression that checks mutable and read-only parameter modifiers survive parsing. First CI attempt exposed a test-only AST root accessor mismatch (`ScriptProgram.statements`, not `Program.declarations`); corrected the accessor without relaxing the assertion.
 - This is the syntax/model foundation only. It does **not** claim to fix the parameter use-after-free; ABI borrowing and mutation enforcement remain the next Step 1 work.
 - Validation source: latest main workflow run [46671096047](https://github.com/zs-3/kollang/actions/runs/46671096047): ownership unit tests and main suite passed (99/99); standard-library suite passed (24/24); strict sanitizer job passed. Benchmark job stopped at Nim package installation due to upstream HTTP 503, after functional tests. No benchmark timing was obtained in that run.
 - The prior successful sanitizer sweep does not cover the newly requested list/string-list parameter reproducers; those still need to be added and run.

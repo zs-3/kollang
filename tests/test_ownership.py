@@ -1762,7 +1762,7 @@ fn inspect(xs: [int])
 end
 """
         ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
-        grow, inspect = ast.declarations
+        grow, inspect = ast.statements
         self.assertTrue(grow.params[0].is_mut)
         self.assertFalse(inspect.params[0].is_mut)
         self.assertEqual(grow.params[0].name, "xs")
