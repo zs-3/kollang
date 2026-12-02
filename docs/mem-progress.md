@@ -60,3 +60,13 @@ The older counts in `bugs/mem_baseline.md` are retained as historical Phase 0 fi
 6. **Release gate.** Keep full functional/std suites, strict ASan/TSan sweeps, focused original reproducers, platform builds, and benchmark deltas green. Do not call the overhaul launch-ready until all gates above are complete.
 
 Strong ownership cycles remain documented leaks; use weak edges to break cycles. No cycle collector is claimed.
+
+
+## Continued ownership work — 2026-12-02
+
+### Step 1a — represent mutable parameters in the parser/AST
+- Added the parameter-level `mut` marker to `Param` and parser handling for ordinary and extern function declarations.
+- Added a regression that checks mutable and read-only parameter modifiers survive parsing.
+- This is the syntax/model foundation only. It does **not** claim to fix the parameter use-after-free; ABI borrowing and mutation enforcement remain the next Step 1 work.
+- Validation source: latest main workflow run [46671096047](https://github.com/zs-3/kollang/actions/runs/46671096047): ownership unit tests and main suite passed (99/99); standard-library suite passed (24/24); strict sanitizer job passed. Benchmark job stopped at Nim package installation due to upstream HTTP 503, after functional tests. No benchmark timing was obtained in that run.
+- The prior successful sanitizer sweep does not cover the newly requested list/string-list parameter reproducers; those still need to be added and run.

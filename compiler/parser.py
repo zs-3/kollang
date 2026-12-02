@@ -312,6 +312,7 @@ class Parser:
         params = []
         while not self._check(TokenType.RPAREN, TokenType.EOF):
             p_loc = self._curr().location
+            p_mut = self._match(TokenType.MUT)
             p_name = self._expect(TokenType.IDENT, "parameter name").value
             p_type = None
             if self._match(TokenType.COLON):
@@ -319,7 +320,7 @@ class Parser:
             default_val = None
             if self._match(TokenType.ASSIGN):
                 default_val = self._parse_expr()
-            params.append(Param(name=p_name, type_annot=p_type, default_val=default_val, location=p_loc))
+            params.append(Param(name=p_name, is_mut=p_mut, type_annot=p_type, default_val=default_val, location=p_loc))
             if not self._check(TokenType.RPAREN):
                 self._expect(TokenType.COMMA, ",")
         self._expect(TokenType.RPAREN, ")")
@@ -436,6 +437,7 @@ class Parser:
         params = []
         while not self._check(TokenType.RPAREN, TokenType.EOF):
             p_loc = self._curr().location
+            p_mut = self._match(TokenType.MUT)
             p_name = self._expect(TokenType.IDENT, "parameter name").value
             p_type = None
             if self._match(TokenType.COLON):
@@ -443,7 +445,7 @@ class Parser:
             default_val = None
             if self._match(TokenType.ASSIGN):
                 default_val = self._parse_expr()
-            params.append(Param(name=p_name, type_annot=p_type, default_val=default_val, location=p_loc))
+            params.append(Param(name=p_name, is_mut=p_mut, type_annot=p_type, default_val=default_val, location=p_loc))
             if not self._check(TokenType.RPAREN):
                 self._expect(TokenType.COMMA, ",")
         self._expect(TokenType.RPAREN, ")")

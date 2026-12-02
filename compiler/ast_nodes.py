@@ -36,6 +36,7 @@ class VarDecl(ASTNode):
 @dataclass
 class Param(ASTNode):
     name: str = ""
+    is_mut: bool = False
     type_annot: Optional[TypeAnnotation] = None
     default_val: Optional[ASTNode] = None
 

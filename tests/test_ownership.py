@@ -1754,6 +1754,18 @@ end
         self.assertEqual(code.count("_kol_value = (KolStr){0};"), 2)
         self.assertNotIn("kol_str_clone(_kol_value)", code)
 
+    def test_mut_parameter_modifier_is_preserved_in_ast(self):
+        source = """fn grow(mut xs: [int])
+end
+
+fn inspect(xs: [int])
+end
+"""
+        ast = Parser(Lexer("ownership_test.kol", source).tokenize(), "ownership_test.kol").parse()
+        grow, inspect = ast.declarations
+        self.assertTrue(grow.params[0].is_mut)
+        self.assertFalse(inspect.params[0].is_mut)
+        self.assertEqual(grow.params[0].name, "xs")
 
 if __name__ == "__main__":
     unittest.main()
