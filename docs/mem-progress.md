@@ -87,3 +87,9 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 - Regression tests cover immutable local mutation, mutable local mutation, readonly list parameters, and index assignment.
 - This is the compile-time guard portion of Step 1. Explicit `mut` parameter pointer ABI and duplicate-alias checking are not yet implemented; do not treat this checkpoint as complete.
 - CI will validate this commit before the next ownership step.
+
+
+### Step 1c CI review — generated-C expectations
+
+- The first CI run for borrowed parameter ABI commit `4c8821e1c8c1c00842c185b418a01dac7c2e37f3` reached the ownership tests: **120 tests ran, with 115 passing and 5 failing/erroring**. The failures were stale assertions expecting by-value C argument spellings (`_kol_call_arg`, value parameters) and a loop prelude assertion searching the old temporary name; the generated code now uses address passing and borrow temporaries. Updating those assertions to the new ABI is not relaxing the ownership checks.
+- Sanitizer job is still running for that commit; its result is required before the pointer ABI step is accepted.

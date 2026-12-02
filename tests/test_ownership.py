@@ -301,9 +301,9 @@ fn main()
     end
 end
 """)
-        self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 2)
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_borrow_arg_"), 2)
         self.assertIn("if (_kol_call_result_", code)
-        self.assertIn("} else {\n        KolStr _kol_call_arg_", code)
+        self.assertIn("} else {\n        KolStr _kol_borrow_arg_", code)
 
 
 
@@ -331,9 +331,9 @@ end
     print(replaced)
 end
 """)
-        self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 3)
-        self.assertIn("kol_str_upper(_kol_call_arg_", code)
-        self.assertIn("kol_str_replace(_kol_normalized, _kol_call_arg_", code)
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_borrow_arg_"), 3)
+        self.assertIn("kol_str_upper(_kol_borrow_arg_", code)
+        self.assertIn("kol_str_replace(_kol_normalized, _kol_borrow_arg_", code)
 
 
     def test_while_short_circuit_call_prelude_is_inside_loop(self):
@@ -350,7 +350,7 @@ fn main()
 end
 """)
         loop_start = code.index("for (;;)")
-        cond_cleanup = code.index("kol_str_drop(_kol_call_arg_", loop_start)
+        cond_cleanup = code.index("kol_str_drop(_kol_borrow_arg_", loop_start)
         cond_test = code.index("if (!(_kol_short_circuit_", loop_start)
         self.assertLess(loop_start, cond_cleanup)
         self.assertLess(cond_cleanup, cond_test)
@@ -390,8 +390,8 @@ fn main()
     print(quoted)
 end
 """)
-        self.assertIn("kol_quote(_kol_call_arg_", code)
-        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+        self.assertIn("kol_quote(_kol_borrow_arg_", code)
+        self.assertIn("kol_str_drop(_kol_borrow_arg_", code)
 
 
     def test_function_return_list_receiver_is_materialized_before_drop(self):
@@ -419,8 +419,8 @@ fn main()
 end
 """)
         self.assertIn("KolResult _kol_call_result_", code)
-        self.assertIn("_kol_fn_parse_integer(_kol_call_arg_", code)
-        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+        self.assertIn("_kol_fn_parse_integer(&_kol_borrow_arg_", code)
+        self.assertIn("kol_str_drop(_kol_borrow_arg_", code)
 
 
     def test_discarded_owned_expression_result_is_dropped(self):
@@ -1001,9 +1001,9 @@ fn main()
     print(result2)
 end
 """)
-        self.assertIn("_kol_fn_wrap_label(_kol_first)", code)
-        self.assertIn("_kol_call_arg_", code)
-        self.assertIn("kol_str_drop(_kol_call_arg_", code)
+        self.assertIn("_kol_fn_wrap_label(&(_kol_first))", code)
+        self.assertIn("_kol_borrow_arg_", code)
+        self.assertIn("kol_str_drop(_kol_borrow_arg_", code)
         self.assertIn("kol_str_drop(_kol_result2)", code)
 
 
@@ -1131,7 +1131,7 @@ end
         self.assertIn("KolOptStr value;", code)
         self.assertIn("kol_opt_str_clone(value.value)", code)
         self.assertIn("kol_opt_str_drop(&(value->value))", code)
-        self.assertIn("KolOptStr _kol_value", code)
+        self.assertIn("const KolOptStr *_kol_value_ref", code)
         self.assertIn("kol_opt_str_clone(_kol_value)", code)
 
 
