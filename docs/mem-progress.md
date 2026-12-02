@@ -68,5 +68,12 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 - Added the parameter-level `mut` marker to `Param` and parser handling for ordinary and extern function declarations.
 - Added a regression that checks mutable and read-only parameter modifiers survive parsing. First CI attempt exposed a test-only AST root accessor mismatch (`ScriptProgram.statements`, not `Program.declarations`); corrected the accessor without relaxing the assertion.
 - This is the syntax/model foundation only. It does **not** claim to fix the parameter use-after-free; ABI borrowing and mutation enforcement remain the next Step 1 work.
-- Validation source: latest main workflow run [46671096047](https://github.com/zs-3/kollang/actions/runs/46671096047): ownership unit tests and main suite passed (99/99); standard-library suite passed (24/24); strict sanitizer job passed. Benchmark job stopped at Nim package installation due to upstream HTTP 503, after functional tests. No benchmark timing was obtained in that run.
+- Validation source: corrected main workflow run [46842407555](https://github.com/zs-3/kollang/actions/runs/46842407555), commit `5a54cd114e1b02067793cfa7737236d1fa3ad272`: compile-time ownership unit tests passed; main suite **99/99**; standard-library suite **24/24**; strict sanitizer sweep **ASan 125 clean, 3 Python scripts not applicable; TSan 9 clean**. Benchmark workflow completed successfully. This validates parser syntax only, not the pending parameter lifetime fix.
+- The earlier run [46671096047](https://github.com/zs-3/kollang/actions/runs/46671096047) passed functional/std tests and sanitizer but failed during Nim installation with HTTP 503; the corrected run's benchmark toolchain setup succeeded.
 - The prior successful sanitizer sweep does not cover the newly requested list/string-list parameter reproducers; those still need to be added and run.
+
+### Latest CI checkpoint
+
+- All jobs green for parser/AST `mut` parameter representation at commit `5a54cd114e1b02067793cfa7737236d1fa3ad272`.
+- CI benchmark output reports Kol compile time for `fibonacci.kol` as **174 ms** on the GitHub runner; this is not the requested list-parameter memory benchmark and must not be compared to the 4.2 ms / 6.1 ms values.
+- The dedicated parameter UAF reproducers are not yet present; current sanitizer sweep does not establish their safety.
