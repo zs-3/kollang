@@ -331,9 +331,9 @@ end
     print(replaced)
 end
 """)
-        self.assertGreaterEqual(code.count("kol_str_drop(_kol_borrow_arg_"), 3)
-        self.assertIn("kol_str_upper(_kol_borrow_arg_", code)
-        self.assertIn("kol_str_replace(_kol_normalized, _kol_borrow_arg_", code)
+        self.assertGreaterEqual(code.count("kol_str_drop(_kol_call_arg_"), 3)
+        self.assertIn("kol_str_upper(_kol_call_arg_", code)
+        self.assertIn("kol_str_replace(_kol_normalized, _kol_call_arg_", code)
 
 
     def test_while_short_circuit_call_prelude_is_inside_loop(self):
@@ -390,8 +390,8 @@ fn main()
     print(quoted)
 end
 """)
-        self.assertIn("kol_quote(_kol_borrow_arg_", code)
-        self.assertIn("kol_str_drop(_kol_borrow_arg_", code)
+        self.assertIn("kol_quote(_kol_call_arg_", code)
+        self.assertIn("kol_str_drop(_kol_call_arg_", code)
 
 
     def test_function_return_list_receiver_is_materialized_before_drop(self):
@@ -1131,7 +1131,7 @@ end
         self.assertIn("KolOptStr value;", code)
         self.assertIn("kol_opt_str_clone(value.value)", code)
         self.assertIn("kol_opt_str_drop(&(value->value))", code)
-        self.assertIn("const KolOptStr *_kol_value_ref", code)
+        self.assertIn("const KolOptStr * _kol_value_ref", code)
         self.assertIn("kol_opt_str_clone(_kol_value)", code)
 
 

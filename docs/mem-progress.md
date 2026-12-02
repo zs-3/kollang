@@ -93,3 +93,8 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 
 - The first CI run for borrowed parameter ABI commit `4c8821e1c8c1c00842c185b418a01dac7c2e37f3` reached the ownership tests: **120 tests ran, with 115 passing and 5 failing/erroring**. The failures were stale assertions expecting by-value C argument spellings (`_kol_call_arg`, value parameters) and a loop prelude assertion searching the old temporary name; the generated code now uses address passing and borrow temporaries. Updating those assertions to the new ABI is not relaxing the ownership checks.
 - Sanitizer job is still running for that commit; its result is required before the pointer ABI step is accepted.
+
+
+### Step 1c CI correction — legacy helper/extern assertions
+
+- CI run [46844977505](https://github.com/zs-3/kollang/actions/runs/46844977505) ran 120 ownership tests; the remaining 3 failures were assertions globally changed to expect pointer-borrow temporary names in built-in method and extern calls, which intentionally retain their by-value C ABI. The optional owned parameter assertion also needed to match the generated const-pointer alias signature. Assertions are being scoped to the changed user-function ABI, not removed.
