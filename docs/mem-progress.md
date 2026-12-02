@@ -4180,12 +4180,15 @@ class Codegen:
 - CI pending for the runner integration.
 
 
-## Step 5 — memory benchmark comparison
+## Step 5 — controlled ARC vs ownership-model benchmark
 
-- Added a repeatable ARC-vs-main benchmark harness with two workloads: 200k readonly list parameter calls and 15k list clone/push/drop iterations. It checks output correctness, warms up once, records seven runtime samples, reports median/min/max and generated C parameter signatures, and writes JSON/Markdown reports.
-- CI fetches the preserved `mem-phase0` branch as ARC baseline and runs the same sources/toolchain against both trees. The benchmark is included in the main workflow and artifact upload.
-- No allocator/arena/slab/single-allocation-string/static-literal optimization is being introduced without measured evidence. Results pending CI.
-
+- Benchmark harness: `benchmarks/memory_list_loop.py`; identical test programs and release build commands run in a detached worktree of `mem-phase0` and current `main`. One warm-up plus seven timed runs; reports median/min/max, all samples, correctness output, and generated C function ABI.
+- Final CI run [46851950056](https://github.com/zs-3/kollang/actions/runs/46851950056), commit `6b4c6d50a0dd0bbc8bab7b831ef5bff546639669`, passed both compiler/benchmark and strict sanitizer jobs.
+- 200k readonly list parameter calls: ARC **0.680421 ms**, main **0.673980 ms**, delta **-0.006441 ms**, main/ARC **0.991x**.
+- 50k list clone/push/drop calls: ARC **2.573119 ms**, main **2.525630 ms**, delta **-0.047489 ms**, main/ARC **0.982x**.
+- C ABI measured: ARC passes `kol_array_t xs` by value; ownership-model main passes `const kol_array_t * xs`. This avoids a shallow descriptor copy for readonly list parameters while preserving read-only access. No performance penalty appeared in these matched tests; both main cases were slightly faster within normal timing variance.
+- The reported historical **4.2 ms → 6.1 ms** loop slowdown was **not reproduced**. The old source/build/run conditions were not present in the repository, so a definitive root cause cannot be assigned from evidence. The matched tests indicate list parameter passing itself is not the cause on this CI runner; benchmark workload/build settings or a different code path remain possible. Do not claim the old delta is explained until its exact reproducer is benchmarked.
+- No allocator, arena, slab, single-allocation-string, or static-literal optimization was added: the measurements do not show a gain that warrants changing allocation strategy.
 
 ### Step 4 validation — ownership test runner
 

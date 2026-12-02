@@ -1,13 +1,13 @@
 # List parameter memory/runtime benchmark
 
 - ARC reference: mem-phase0 (484a989186ec2744fd63a0f1a2f01cf962184e59)
-- Main commit: 96efb094f2f58c2e9c3ca06dc92b5a0e03c0bccd
+- Main commit: 6b4c6d50a0dd0bbc8bab7b831ef5bff546639669
 - Runs per case: 7 after one warm-up; median wall time reported.
 
 | Workload | ARC median | Main median | Delta | Main / ARC |
 |---|---:|---:|---:|---:|
-| readonly list parameter, 200k calls | 0.752 ms | 0.663 ms | -0.089 ms | 0.882x |
-| list clone/push/drop, 15k calls | 1.268 ms | 1.260 ms | -0.008 ms | 0.994x |
+| readonly list parameter, 200k calls | 0.680 ms | 0.674 ms | -0.006 ms | 0.991x |
+| list clone/push/drop, 50k calls | 2.573 ms | 2.526 ms | -0.047 ms | 0.982x |
 
 ## Generated C parameter ABI
 
