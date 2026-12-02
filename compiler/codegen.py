@@ -2806,7 +2806,11 @@ class Codegen:
         if isinstance(t, CallExpr) and isinstance(t.callee, Ident):
             name = t.callee.name
             callee = name if name in self.extern_fns else f"_kol_fn_{name}"
-            return f"{callee}({', '.join(self._gen_expr(a) for a in t.args)})"
+            ret_key = "KolResult" if name in self.fallible_fns else self.func_ret_types.get(name, "void")
+            return self._gen_owned_call(
+                callee, t.args, ret_key,
+                parameter_decls=self.function_param_decls.get(name),
+            )
         key = self._infer_expr_type(t)
         if key.startswith("future_"):
             self.uses_conc = True

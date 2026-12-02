@@ -98,3 +98,9 @@ Strong ownership cycles remain documented leaks; use weak edges to break cycles.
 ### Step 1c CI correction — legacy helper/extern assertions
 
 - CI run [46844977505](https://github.com/zs-3/kollang/actions/runs/46844977505) ran 120 ownership tests; the remaining 3 failures were assertions globally changed to expect pointer-borrow temporary names in built-in method and extern calls, which intentionally retain their by-value C ABI. The optional owned parameter assertion also needed to match the generated const-pointer alias signature. Assertions are being scoped to the changed user-function ABI, not removed.
+
+
+### Step 1c follow-up — task await call site
+
+- The 99-test main suite identified one real ABI call-site omission: `await task_fn(owned_arg)` is lowered as a synchronous direct call, bypassing ordinary owned-call lowering. The concurrency test `tests/concurrency.kol` therefore failed after the parameter pointer change.
+- Routed direct `await` calls through the same parameter-aware call lowering so string/list/owned parameters are borrowed by address and temporaries are dropped after return. This is a compiler correctness fix, not a test expectation change.
