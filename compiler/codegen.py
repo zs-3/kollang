@@ -29,6 +29,7 @@ class Codegen:
         self.temp_var_count = 0
         self.lambda_count = 0
         self.var_types: Dict[str, str] = {}
+        self.c_var_names: Dict[str, str] = {}
         self.func_ret_types: Dict[str, str] = {}
         self.function_param_decls: Dict[str, List[Param]] = {}
         self.implicit_copy_sites: List[Tuple[str, int, int, str]] = []
@@ -62,6 +63,7 @@ class Codegen:
         self.defer_stack: List[List[ASTNode]] = []
         self.scope_stack: List[List[Tuple[str, str]]] = [[]]
         self.scope_var_type_stack: List[Dict[str, str]] = []
+        self.scope_c_name_stack: List[Dict[str, str]] = []
         self.scope_moved_state_stack: List[Set[str]] = []
         self.scope_binding_names_stack: List[Set[str]] = []
         self.active_arena_vars: List[str] = []
@@ -84,6 +86,7 @@ class Codegen:
         self.scope_stack.append([])
         self.scope_mutability_stack.append(set(self.mutable_vars))
         self.scope_var_type_stack.append(dict(self.var_types))
+        self.scope_c_name_stack.append(dict(self.c_var_names))
         self.scope_moved_state_stack.append(set(self.moved_owned_vars))
         self.scope_binding_names_stack.append(set())
 
@@ -114,6 +117,8 @@ class Codegen:
                 self.moved_owned_vars.discard(name)
         if self.scope_var_type_stack:
             self.var_types = self.scope_var_type_stack.pop()
+        if self.scope_c_name_stack:
+            self.c_var_names = self.scope_c_name_stack.pop()
         self.mutable_vars = entry_mutability
 
     def _pop_scope_without_cleanup(self):
@@ -359,6 +364,8 @@ class Codegen:
     def _safe_c_name(self, name: str) -> str:
         if name == "self":
             return "self"
+        if name in self.c_var_names:
+            return self.c_var_names[name]
         if name in C_KEYWORDS:
             return f"_kol_var_{name}"
         return f"_kol_{name}"
@@ -650,6 +657,7 @@ class Codegen:
         self.task_wrappers = set()
         self.code = []
         self.implicit_copy_sites = []
+        self.c_var_names = {}
         self.copy_location = None
         self.global_consts = []
         self.type_decls = []
@@ -1975,6 +1983,39 @@ class Codegen:
             self._emit(f"{typedef_name} {safe_name} = _kol_lambda_{lam_id};")
             self.var_types[decl.name] = f"lambda_{lam_id}"
             return
+
+        # Preserve the old binding while evaluating a same-scope string append
+        # declaration, then install a distinct C owner and release the old local.
+        if (not global_scope and decl.name in self.var_types
+                and self.var_types.get(decl.name) == "str"
+                and isinstance(decl.value, BinOp) and decl.value.op == "+"
+                and isinstance(decl.value.left, Ident)
+                and decl.value.left.name == decl.name):
+            old_c_name = self._safe_c_name(decl.name)
+            new_value = self._gen_expr(decl.value)
+            if self._infer_expr_type(decl.value) == "str":
+                new_c_name = self._temp_var("shadow_str")
+                self._emit(f"KolStr {new_c_name} = {new_value};")
+                if self._is_local_var(decl.name):
+                    for line in self._drop_owned_value(old_c_name, "str"):
+                        self._emit(line)
+                self.c_var_names[decl.name] = new_c_name
+                self.var_types[decl.name] = "str"
+                if decl.is_mut:
+                    self.mutable_vars.add(decl.name)
+                else:
+                    self.mutable_vars.discard(decl.name)
+                self.moved_owned_vars.discard(decl.name)
+                if self.scope_stack:
+                    current_scope = self.scope_stack[-1]
+                    for scope_index in range(len(current_scope) - 1, -1, -1):
+                        if current_scope[scope_index][0] == decl.name:
+                            current_scope[scope_index] = (decl.name, "str")
+                            break
+                    else:
+                        current_scope.append((decl.name, "str"))
+                    self._register_scope_binding(decl.name)
+                return
 
         type_str = "int64_t"
         type_key = "int"

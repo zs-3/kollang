@@ -4148,3 +4148,15 @@ class Codegen:
 - Added codegen copy-site capture and `kol check --copies` / `--strict-copies` reporting at source locations. Strict mode rejects implicit clone sites; scalar/trivial copies remain allowed.
 - Added regression coverage for strict-copy reporting, scalar copies, deferred reads, and closure captures. Existing liveness tests already cover branch joins, loops, match arms, and shadowed binders.
 - CI gate pending for this step.
+
+
+## Step 2 validation — flow-sensitive copy diagnostics
+
+- Commit `2127b627aec28360fc872435678ebe0874987907` completed CI run [46847465180](https://github.com/zs-3/kollang/actions/runs/46847465180): main suite **99/99**, std suite **24/24**, ownership/liveness tests passed, strict ASan/TSan passed, benchmark jobs passed.
+- `kol check --copies` reports compiler-emitted implicit clone sites with file/line/column; `--strict-copies` rejects them. Scalar/trivial copies remain allowed.
+- Liveness tests cover branch joins, loops, match arms, defer reads, and closure captures.
+
+## Step 3 — same-scope shadowing
+
+- Added targeted lowering for `let s = s + "x"`: evaluate against the old binding, store in a distinct C owner, drop the old local, and restore C-name mapping at scope exit.
+- Added a generated-C regression. CI pending.

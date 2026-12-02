@@ -1855,6 +1855,17 @@ end
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_same_scope_string_shadow_uses_distinct_c_owner_and_drops_old(self):
+        code = self.compile_source("""fn main()
+    let s: str = "old"
+    let s = s + "x"
+    print(s)
+end
+""")
+        self.assertIn("KolStr _kol_shadow_str_", code)
+        self.assertIn("kol_str_drop(_kol_s);", code)
+        self.assertIn("kol_str_drop(_kol_shadow_str_", code)
+
 if __name__ == "__main__":
     unittest.main()
 
