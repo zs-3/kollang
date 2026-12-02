@@ -4170,3 +4170,11 @@ class Codegen:
 ## Step 4 — test runner integration
 
 - Pending: discover all `tests/test_ownership*.py` plus `tests/test_runtime_ownership.py` from `tests/run_tests.py`, and make the ownership tests importable when invoked directly.
+
+
+## Step 3 final validation and Step 4 — test runner
+
+- Commit `090d3b0858e5898ac47ca67f84c2195bbf122a7c` CI run [46849064460](https://github.com/zs-3/kollang/actions/runs/46849064460) passed: main suite **100/100** (includes same-scope shadow runtime test), std suite **24/24**, ownership/liveness tests, strict sanitizer and benchmark jobs.
+- Sanitizer summary for this run: **ASan 128 clean, 2 expected compile errors, 3 script N/A; TSan 9 clean**.
+- Step 4 changes: `tests/run_tests.py` now includes all `tests/test_ownership*.py` and `tests/test_runtime_ownership.py`; ownership test modules add repository root to `sys.path` so they can be invoked directly.
+- CI pending for the runner integration.
