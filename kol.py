@@ -175,7 +175,7 @@ def check_duplicate_functions(nodes: List[ASTNode]) -> None:
         seen[node.name] = loc
 
 
-def compile_kol_to_c(kol_filepath: str, release_mode: bool = False, target: str = None) -> str:
+def compile_kol_to_c(kol_filepath: str, release_mode: bool = False, target: str = None, codegen_capture: Optional[List[Codegen]] = None) -> str:
     visited = set()
     pkg_ctx = PackageContext.find(kol_filepath)
     all_nodes = resolve_imports_and_parse(kol_filepath, visited, pkg_ctx)
@@ -210,6 +210,8 @@ def compile_kol_to_c(kol_filepath: str, release_mode: bool = False, target: str 
 
     codegen = Codegen(kol_filepath, release_mode=release_mode, target=target)
     c_code = codegen.generate(combined_ast, release_mode=release_mode)
+    if codegen_capture is not None:
+        codegen_capture.append(codegen)
     return c_code
 
 def cmd_run(args: List[str]):
@@ -317,12 +319,23 @@ def cmd_build(args: List[str]):
     print(f"Built binary: {out_bin}")
 
 def cmd_check(args: List[str]):
-    if not args:
+    show_copies = "--copies" in args or "--strict-copies" in args
+    strict_copies = "--strict-copies" in args
+    file_args = [a for a in args if a not in ("--copies", "--strict-copies")]
+    if not file_args:
         print("Error: expected file argument for 'kol check'")
         sys.exit(1)
-    file_path = args[0]
+    file_path = file_args[0]
+    captured = []
     try:
-        compile_kol_to_c(file_path)
+        compile_kol_to_c(file_path, codegen_capture=captured)
+        sites = captured[0].implicit_copy_sites if captured else []
+        if show_copies:
+            for filename, line, column, type_key in sites:
+                print(f"{filename}:{line}:{column}: implicit clone of '{type_key}'")
+        if strict_copies and sites:
+            print(f"error: --strict-copies rejected {len(sites)} implicit clone(s)")
+            sys.exit(1)
         print("Check OK: Syntax and type analysis valid.")
     except KolError as e:
         print(e.format())

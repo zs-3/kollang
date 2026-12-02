@@ -1,4 +1,8 @@
 import unittest
+import os
+import subprocess
+import sys
+import tempfile
 
 from compiler.ast_nodes import (
     EnumDecl, EnumVariant, StructField, TypeAnnotation, TypeDecl, ArenaStmt,
@@ -1802,6 +1806,54 @@ end
     values[0] = 3
 end
 """)
+
+    def test_check_copies_reports_source_and_strict_mode_rejects(self):
+        source = """fn main()
+    let original: str = "a long owned source string"
+    let copied = original
+    print(original)
+    print(copied)
+end
+"""
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "copy_report.kol")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(source)
+            cli = os.path.join(os.path.dirname(os.path.dirname(__file__)), "kol.py")
+            report = subprocess.run(
+                [sys.executable, cli, "check", "--copies", path],
+                cwd=os.path.dirname(os.path.dirname(__file__)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+            self.assertRegex(report.stdout, r"copy_report\.kol:\d+:\d+: implicit clone of 'str'")
+            strict = subprocess.run(
+                [sys.executable, cli, "check", "--strict-copies", path],
+                cwd=os.path.dirname(os.path.dirname(__file__)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(strict.returncode, 1)
+            self.assertIn("--strict-copies rejected", strict.stdout)
+
+    def test_scalar_copy_is_not_reported_as_implicit_clone(self):
+        source = """fn main()
+    let first = 7
+    let second = first
+    print(first)
+    print(second)
+end
+"""
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "scalar_copy.kol")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(source)
+            cli = os.path.join(os.path.dirname(os.path.dirname(__file__)), "kol.py")
+            result = subprocess.run(
+                [sys.executable, cli, "check", "--strict-copies", path],
+                cwd=os.path.dirname(os.path.dirname(__file__)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

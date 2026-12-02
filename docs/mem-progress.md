@@ -4135,3 +4135,16 @@ class Codegen:
 - Run [46845557805](https://github.com/zs-3/kollang/actions/runs/46845557805) at `a7f393a220f60a39583f667af02a369dcee16e9b`: ownership/codegen tests passed (120); main suite passed (99/99); std suite passed (24/24); strict sanitizer sweep passed (ASan 125 clean, 3 script N/A; TSan 9 clean). The run was interrupted only in the unrelated concurrency benchmark stage when the next focused regression commit was prepared; all required correctness gates completed successfully.
 - The main suite's earlier failure in `tests/concurrency.kol` was fixed by routing synchronous `await task_fn(...)` calls through pointer-aware argument lowering.
 - Next CI adds the two readonly mutation compile-error fixtures and two caller-reallocation runtime fixtures to the sanitizer scan.
+
+
+## Step 1 complete — mutable borrow and UAF regression gate
+
+- Main suite **99/99**, std suite **24/24**, ownership tests **120/120**, benchmark workflow successful at commit `a7f393a220f60a39583f667af02a369dcee16e9b`.
+- Focused sanitizer run [46846365044](https://github.com/zs-3/kollang/actions/runs/46846365044), commit `1238f0b5f5d817fc4fdc09867fe197767197b981`: **ASan 127 clean, 2 expected compile errors, 3 scripts N/A; TSan 9 clean**. Both `dangle.kol` and `dangle2.kol` are compile-time rejected; mut list and str-list reallocation fixtures execute clean under ASan.
+- The memory UAF repro is closed for readonly parameters (compile rejection) and explicit mut parameters (caller descriptor passed by pointer). Caller must be mutable; duplicate aliases are rejected. The generated ABI uses const-pointer borrows for owning readonly values.
+
+## Step 2 — flow-sensitive ownership and copy diagnostics
+
+- Added codegen copy-site capture and `kol check --copies` / `--strict-copies` reporting at source locations. Strict mode rejects implicit clone sites; scalar/trivial copies remain allowed.
+- Added regression coverage for strict-copy reporting, scalar copies, deferred reads, and closure captures. Existing liveness tests already cover branch joins, loops, match arms, and shadowed binders.
+- CI gate pending for this step.

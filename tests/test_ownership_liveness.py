@@ -237,6 +237,28 @@ class OwnershipLivenessTests(unittest.TestCase):
         self.assertNotIn(id(iteration_read), result)
 
 
+
+    def test_defer_read_is_not_misclassified_as_an_earlier_move(self):
+        deferred = Ident(name="owned")
+        later = Ident(name="owned")
+        result = OwnershipLiveness().analyze([
+            DeferStmt(call=CallExpr(callee=Ident(name="consume"), args=[deferred])),
+            CallExpr(callee=Ident(name="inspect"), args=[later]),
+        ])
+        self.assertNotIn(id(deferred), result)
+        self.assertIn(id(later), result)
+
+    def test_closure_capture_keeps_outer_binding_live_until_after_closure(self):
+        captured = Ident(name="owned")
+        later = Ident(name="owned")
+        closure = LambdaExpr(params=[], body=CallExpr(callee=Ident(name="consume"), args=[captured]))
+        result = OwnershipLiveness().analyze([
+            VarDecl(name="closure", value=closure),
+            ReturnStmt(value=later),
+        ])
+        self.assertNotIn(id(captured), result)
+        self.assertIn(id(later), result)
+
     def test_loop_liveness_converges_beyond_eight_iterations(self):
         analysis = OwnershipLiveness()
         calls = []

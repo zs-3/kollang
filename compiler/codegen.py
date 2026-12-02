@@ -31,6 +31,8 @@ class Codegen:
         self.var_types: Dict[str, str] = {}
         self.func_ret_types: Dict[str, str] = {}
         self.function_param_decls: Dict[str, List[Param]] = {}
+        self.implicit_copy_sites: List[Tuple[str, int, int, str]] = []
+        self.copy_location = None
         self.fallible_fns: set = set()
         self.cur_fn_fallible: bool = False
         self.current_fallible_return_key: Optional[str] = None
@@ -647,6 +649,8 @@ class Codegen:
         self.uses_conc = False
         self.task_wrappers = set()
         self.code = []
+        self.implicit_copy_sites = []
+        self.copy_location = None
         self.global_consts = []
         self.type_decls = []
         self.proto_decls = []
@@ -1242,6 +1246,15 @@ class Codegen:
         visit(statements, tainted)
 
     def _gen_statement(self, stmt: ASTNode, current_fn_fallible: bool = False, current_fn_optional: bool = False, opt_ret_kind: str = "int", is_return: bool = False):
+        previous_location = self.copy_location
+        if getattr(stmt, "location", None) is not None:
+            self.copy_location = stmt.location
+        try:
+            return self._gen_statement_impl(stmt, current_fn_fallible, current_fn_optional, opt_ret_kind, is_return)
+        finally:
+            self.copy_location = previous_location
+
+    def _gen_statement_impl(self, stmt: ASTNode, current_fn_fallible: bool = False, current_fn_optional: bool = False, opt_ret_kind: str = "int", is_return: bool = False):
         if isinstance(stmt, VarDecl):
             self._gen_var_decl(stmt)
         elif isinstance(stmt, UseStmt):
@@ -2471,6 +2484,12 @@ class Codegen:
         return False
 
     def _value_clone_expr(self, value_expr: str, type_key: str) -> str:
+        if self._owns_value(type_key):
+            location = self.copy_location
+            filename = getattr(location, "filename", None) or self.filename
+            line = getattr(location, "line", 1) or 1
+            column = getattr(location, "column", 1) or 1
+            self.implicit_copy_sites.append((filename, line, column, type_key))
         if self._is_weak_key(type_key):
             return f"kol_weak_clone({value_expr})"
         if type_key in ("KolMap_si", "map"):
@@ -3162,6 +3181,15 @@ class Codegen:
         return result_temp
 
     def _gen_expr(self, expr: ASTNode) -> str:
+        previous_location = self.copy_location
+        if getattr(expr, "location", None) is not None:
+            self.copy_location = expr.location
+        try:
+            return self._gen_expr_impl(expr)
+        finally:
+            self.copy_location = previous_location
+
+    def _gen_expr_impl(self, expr: ASTNode) -> str:
         if isinstance(expr, IntLit):
             return str(expr.value)
 
