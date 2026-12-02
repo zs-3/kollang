@@ -1805,3 +1805,50 @@ end
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_mut_parameter_uses_caller_pointer(self):
+        code = self.compile_source("""fn grow(mut xs: [int])
+    xs.push(2)
+end
+fn main()
+    mut values: [int] = [1]
+    grow(values)
+end
+""")
+        self.assertIn("kol_array_t *_kol_xs_ref", code)
+        self.assertIn("#define _kol_xs (*_kol_xs_ref)", code)
+        self.assertIn("_kol_fn_grow(&(_kol_values))", code)
+
+    def test_readonly_owned_parameter_is_const_pointer_borrow(self):
+        code = self.compile_source("""fn inspect(xs: [str]) -> int
+    return xs.len()
+end
+fn main()
+    mut values: [str] = ["a long owned string value"]
+    print(inspect(values))
+end
+""")
+        self.assertIn("const kol_array_t *_kol_xs_ref", code)
+        self.assertIn("_kol_fn_inspect(&(_kol_values))", code)
+
+    def test_mut_parameter_requires_mut_caller_binding(self):
+        with self.assertRaisesRegex(KolError, "immutable binding 'values'"):
+            self.compile_source("""fn grow(mut xs: [int])
+    xs.push(2)
+end
+fn main()
+    let values: [int] = [1]
+    grow(values)
+end
+""")
+
+    def test_duplicate_mut_argument_alias_is_rejected(self):
+        with self.assertRaisesRegex(KolError, "cannot be passed more than once"):
+            self.compile_source("""fn update(mut first: [int], second: [int])
+    first.push(2)
+end
+fn main()
+    mut values: [int] = [1]
+    update(values, values)
+end
+""")

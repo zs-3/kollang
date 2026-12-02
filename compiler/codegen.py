@@ -30,6 +30,7 @@ class Codegen:
         self.lambda_count = 0
         self.var_types: Dict[str, str] = {}
         self.func_ret_types: Dict[str, str] = {}
+        self.function_param_decls: Dict[str, List[Param]] = {}
         self.fallible_fns: set = set()
         self.cur_fn_fallible: bool = False
         self.current_fallible_return_key: Optional[str] = None
@@ -324,12 +325,19 @@ class Codegen:
             else: rt = n
         return rt
 
+    def _param_pointer(self, p) -> bool:
+        if p.is_mut:
+            return True
+        if not p.type_annot:
+            return False
+        key = self._tkey(p.type_annot)
+        return self._owns_value(key) and not self._is_handle_key(key) and not self._is_weak_key(key)
+
     def _proto_param_ctype(self, p) -> str:
         pt = "int64_t"
         if p.type_annot:
             n = p.type_annot.name
-            if p.type_annot.is_optional:
-                pt = self._ctype_of_key(self._tkey(p.type_annot))
+            if p.type_annot.is_optional: pt = self._ctype_of_key(self._tkey(p.type_annot))
             elif n in self.HANDLE_NAMES: pt = self._ctype_of_key(self._tkey(p.type_annot))
             elif n == "str": pt = "KolStr"
             elif n == "float": pt = "double"
@@ -338,6 +346,8 @@ class Codegen:
             elif n == "list": pt = "kol_array_t"
             elif n == "map": pt = "KolMap_si"
             else: pt = n
+        if self._param_pointer(p):
+            return f"{'' if p.is_mut else 'const '}{pt} *"
         return pt
 
     def _emit(self, line: str):
@@ -571,6 +581,9 @@ class Codegen:
                 else:
                     self.func_ret_types[decl.name] = "void"
             elif isinstance(decl, FunctionDecl):
+                self.function_param_decls[decl.name] = list(decl.params)
+                if decl.is_task and any(p.is_mut for p in decl.params):
+                    raise KolError("task functions cannot take mut parameters; mutable borrows cannot cross task boundaries", decl.location)
                 if decl.is_task and decl.return_type and decl.return_type.is_fallible:
                     raise KolError("task functions cannot return fallible values yet; handle errors inside the task", decl.return_type.location)
                 self.task_param_names[decl.name] = [p.name for p in decl.params]
@@ -653,6 +666,7 @@ class Codegen:
         self._prepare_concurrent_global_access(all_nodes)
         self.extern_fns = {}
         self.extern_headers = set()
+        self.function_param_decls = {}
 
         # Pre-pass: collect consts, types, enums, functions
         self._collect_declarations(all_nodes)
@@ -1235,6 +1249,8 @@ class Codegen:
         elif isinstance(stmt, Assignment):
             if isinstance(stmt.target, Ident):
                 self._check_concurrent_global_access(stmt.target)
+                if stmt.target.name in self.current_fn_param_names and stmt.target.name not in self.mutable_vars:
+                    self._require_mutable_binding(stmt.target.name, stmt.target.location, "assign to a read-only parameter")
             if isinstance(stmt.target, (FieldAccess, IndexExpr)):
                 root_name = self._root_binding_name(stmt.target)
                 if root_name and root_name in self.var_types:
@@ -2202,6 +2218,7 @@ class Codegen:
         )
 
         params_code = []
+        param_aliases = []
         for p in decl.params:
             pt = "int64_t"
             pk = "int"
@@ -2227,7 +2244,11 @@ class Codegen:
                 elif pn in self.struct_fields or pn in self.enum_defs: pt = pn
             self.var_types[p.name] = pk
             p_safe = self._safe_c_name(p.name)
-            params_code.append(f"{pt} {p_safe}")
+            if self._param_pointer(p):
+                params_code.append(f"{self._proto_param_ctype(p)} {p_safe}_ref")
+                param_aliases.append(p_safe)
+            else:
+                params_code.append(f"{pt} {p_safe}")
 
         param_str = ", ".join(params_code) if params_code else "void"
         # The C entry point receives argc/argv even when the KOL main function
@@ -2237,6 +2258,8 @@ class Codegen:
 
         inline_prefix = "static inline " if (decl.is_pure and not is_main) else ""
         self._emit(f"{inline_prefix}{ret_type} {c_fn_name}({param_str}) {{")
+        for alias in param_aliases:
+            self._emit(f"#define {alias} (*{alias}_ref)")
         self.indent_level += 1
         self.defer_stack.append([])
         self._push_scope()
@@ -2291,6 +2314,8 @@ class Codegen:
 
         self.indent_level -= 1
         self._emit("}")
+        for alias in param_aliases:
+            self._emit(f"#undef {alias}")
         self._emit("")
 
 
@@ -2674,7 +2699,14 @@ class Codegen:
 
         ret_key = self.func_ret_types.get(name, "void")
         ret_ct = None if ret_key == "void" else self._ctype_of_key(ret_key)
-        call = f"_kol_fn_{name}({', '.join(f'a->a{i}' for i in range(len(keys)))})"
+        task_args = []
+        task_decl = self.task_decls.get(name)
+        for i, key in enumerate(keys):
+            value = f"a->a{i}"
+            if task_decl and i < len(task_decl.params) and self._param_pointer(task_decl.params[i]):
+                value = f"&{value}"
+            task_args.append(value)
+        call = f"_kol_fn_{name}({', '.join(task_args)})"
 
         lines = [f"static void _kol_run_{name}(void* raw, void* res) {{",
                  f"    _KolTaskArgs_{name}* a = (_KolTaskArgs_{name}*)raw;",
@@ -3037,13 +3069,46 @@ class Codegen:
     def _gen_owned_call(
         self, callee_name: str, args: List[ASTNode], return_key: str,
         prefix_args: Optional[List[str]] = None,
+        parameter_decls: Optional[List[Param]] = None,
     ) -> str:
-        """Drop fresh owned arguments after a call; parameters are borrowed."""
+        """Lower owned temporaries and pass owning values as pointer borrows."""
         arg_values = []
         owned_args = []
-        for arg in args:
+        roots = [self._root_binding_name(a) for a in args]
+        mut_roots = set()
+        for index, arg in enumerate(args):
+            param = parameter_decls[index] if parameter_decls and index < len(parameter_decls) else None
+            param_key = self._tkey(param.type_annot) if param and param.type_annot else None
+            pointer_param = bool(param and self._param_pointer(param))
+            if pointer_param and isinstance(arg, ListExpr) and param_key and param_key.startswith("list"):
+                self.list_type_hint = param_key
             value = self._gen_expr(arg)
+            if pointer_param and isinstance(arg, ListExpr):
+                self.list_type_hint = None
             key = self._infer_expr_type(arg)
+            if param is not None and param.is_mut:
+                root = self._root_binding_name(arg)
+                if root is None or not isinstance(arg, (Ident, FieldAccess, IndexExpr)):
+                    raise KolError("mut parameter requires an addressable mutable binding", arg.location,
+                                  hint="pass a variable, field, or index from a 'mut' binding")
+                if root not in self.mutable_vars:
+                    self._require_mutable_binding(root, arg.location, "pass to a 'mut' parameter")
+                if root in mut_roots or (root in roots and roots.count(root) > 1):
+                    raise KolError(f"the same binding '{root}' cannot be passed more than once when one argument is mut", arg.location,
+                                  hint="use separate mutable bindings or pass the value only once")
+                mut_roots.add(root)
+                arg_values.append(f"&({value})")
+                continue
+            if pointer_param:
+                if self._is_borrowed_expr(arg):
+                    arg_values.append(f"&({value})")
+                else:
+                    temp = self._temp_var("borrow_arg")
+                    self._emit(f"{self._ctype_of_key(param_key or key)} {temp} = {value};")
+                    arg_values.append(f"&{temp}")
+                    if self._owns_value(param_key or key):
+                        owned_args.append((temp, param_key or key))
+                continue
             if self._owns_value(key) and not self._is_borrowed_expr(arg):
                 temp = self._temp_var("call_arg")
                 self._emit(f"{self._ctype_of_key(key)} {temp} = {value};")
@@ -3668,7 +3733,7 @@ class Codegen:
                 # Fallible calls return the KolResult envelope at the C level;
                 # OrExpr/TryExpr performs the language-level unwrap afterwards.
                 call_return_key = "KolResult" if fn_name in self.fallible_fns else self.func_ret_types[fn_name]
-                return self._gen_owned_call(callee_name, expr.args, call_return_key)
+                return self._gen_owned_call(callee_name, expr.args, call_return_key, parameter_decls=self.function_param_decls.get(fn_name))
 
             arg_strs = [self._gen_expr(a) for a in expr.args]
             return f"{callee_name}({', '.join(arg_strs)})"
