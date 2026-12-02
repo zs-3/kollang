@@ -50,6 +50,10 @@ jobs:
           nim --version
       - name: Main benchmark
         run: python3 benchmarks/bench.py
+      - name: Memory list-parameter benchmark (main vs ARC baseline)
+        env:
+          MEMORY_BENCH_RUNS: "7"
+        run: python3 benchmarks/memory_list_loop.py --baseline-ref mem-phase0
       - name: Build concurrency benchmarks
         run: python3 benchmarks/concurrency/build.py
       - name: Run concurrency benchmarks
@@ -64,6 +68,8 @@ jobs:
           path: |
             benchmarks/results.md
             benchmarks/concurrency/results.json
+            benchmarks/memory_results.md
+            benchmarks/memory_results.json
           if-no-files-found: warn
 
   sanitizers:

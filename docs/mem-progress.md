@@ -4178,3 +4178,10 @@ class Codegen:
 - Sanitizer summary for this run: **ASan 128 clean, 2 expected compile errors, 3 script N/A; TSan 9 clean**.
 - Step 4 changes: `tests/run_tests.py` now includes all `tests/test_ownership*.py` and `tests/test_runtime_ownership.py`; ownership test modules add repository root to `sys.path` so they can be invoked directly.
 - CI pending for the runner integration.
+
+
+## Step 5 — memory benchmark comparison
+
+- Added a repeatable ARC-vs-main benchmark harness with two workloads: 200k readonly list parameter calls and 15k list clone/push/drop iterations. It checks output correctness, warms up once, records seven runtime samples, reports median/min/max and generated C parameter signatures, and writes JSON/Markdown reports.
+- CI fetches the preserved `mem-phase0` branch as ARC baseline and runs the same sources/toolchain against both trees. The benchmark is included in the main workflow and artifact upload.
+- No allocator/arena/slab/single-allocation-string/static-literal optimization is being introduced without measured evidence. Results pending CI.
