@@ -9,7 +9,7 @@ if ROOT not in sys.path:
 from compiler.ast_nodes import (
     Ident, VarDecl, Assignment, ReturnStmt, IfStmt, WhileStmt, BinOp,
     IntLit, StrLit, CallExpr, TypeAnnotation, MatchStmt, MatchArm, ListExpr, ForStmt,
-    DeferStmt, LambdaExpr,
+    DeferStmt, LambdaExpr, SelectStmt, SelectArm,
 )
 from compiler.ownership_liveness import OwnershipLiveness
 
@@ -288,6 +288,65 @@ class OwnershipLivenessTests(unittest.TestCase):
         )
         self.assertEqual(len(result), 12)
         self.assertGreater(len(calls), 8)
+
+
+    def test_select_arms_can_each_consume_the_final_owner(self):
+        first = Ident(name="owned")
+        second = Ident(name="owned")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            SelectStmt(arms=[
+                SelectArm(kind="receive", channel=Ident(name="left"), body=[
+                    ReturnStmt(value=first),
+                ]),
+                SelectArm(kind="receive", channel=Ident(name="right"), body=[
+                    ReturnStmt(value=second),
+                ]),
+            ]),
+        ])
+        self.assertIn(id(first), result)
+        self.assertIn(id(second), result)
+        self.assertEqual(
+            analysis.branch_alternative_uses,
+            {id(first), id(second)},
+        )
+
+    def test_select_arm_without_consumption_prevents_branch_move(self):
+        consuming_read = Ident(name="owned")
+        later_read = Ident(name="owned")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            SelectStmt(arms=[
+                SelectArm(kind="receive", channel=Ident(name="left"), body=[
+                    ReturnStmt(value=consuming_read),
+                ]),
+                SelectArm(kind="default", body=[]),
+            ]),
+            ReturnStmt(value=later_read),
+        ])
+        self.assertNotIn(id(consuming_read), result)
+        self.assertNotIn(id(consuming_read), analysis.branch_alternative_uses)
+        self.assertIn(id(later_read), result)
+
+    def test_select_receive_binder_does_not_shadow_outer_owner_in_other_arm(self):
+        local_read = Ident(name="owned")
+        outer_read = Ident(name="owned")
+        analysis = OwnershipLiveness()
+        result = analysis.analyze([
+            SelectStmt(arms=[
+                SelectArm(kind="receive", channel=Ident(name="left"),
+                          names=["owned"], body=[
+                    CallExpr(callee=Ident(name="use"), args=[local_read]),
+                ]),
+                SelectArm(kind="default", body=[
+                    CallExpr(callee=Ident(name="use"), args=[outer_read]),
+                ]),
+            ]),
+        ])
+        self.assertNotIn(id(local_read), result)
+        self.assertNotIn(id(outer_read), result)
+        self.assertNotIn(id(local_read), analysis.branch_alternative_uses)
+        self.assertNotIn(id(outer_read), analysis.branch_alternative_uses)
 
 
 if __name__ == "__main__":
