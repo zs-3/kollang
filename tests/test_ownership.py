@@ -1900,9 +1900,6 @@ end
                 self.assertIn("_kol_values", code)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_mut_parameter_uses_caller_pointer(self):
         code = self.compile_source("""fn grow(mut xs: [int])
     xs.push(2)
@@ -1949,3 +1946,7 @@ fn main()
     update(values, values)
 end
 """)
+
+
+if __name__ == "__main__":
+    unittest.main()

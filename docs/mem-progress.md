@@ -4200,3 +4200,10 @@ class Codegen:
 - Read-only list parameter, 200k calls: ARC **0.752 ms** median, main **0.663 ms**, main/ARC **0.882x** (about 12% faster).
 - List clone/push/drop, 15k calls: ARC **1.268 ms**, main **1.260 ms**, main/ARC **0.994x** (effectively equal; no slowdown reproduced).
 - Generated C changes from by-value `kol_array_t xs` to `const kol_array_t *xs`. These measured workloads show no 4.2→6.1 ms regression. Increasing clone/push to 50k calls to match the reported ~4 ms scale for a further controlled measurement; no allocator optimization is justified by these results.
+
+
+### Ownership test discovery audit — 2026-12-04
+
+- Audited the test module after the green CI checkpoint and found four mutable/readonly parameter ABI regression methods accidentally indented beneath the module's `if __name__ == "__main__"` block, after `unittest.main()`. They were therefore not members of the unittest class and were not collected by CI.
+- Moved those four methods back into `OwnershipCodegenTests` before the module entry point. This makes caller-pointer lowering, const-pointer readonly borrows, immutable caller rejection, and duplicate mutable-argument alias rejection real collected tests.
+- This is a test-coverage correction, not a compiler behavior change. The full CI gate must be rerun and pass before treating these four guarantees as validated.
