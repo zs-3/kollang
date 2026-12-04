@@ -4207,3 +4207,10 @@ class Codegen:
 - Audited the test module after the green CI checkpoint and found four mutable/readonly parameter ABI regression methods accidentally indented beneath the module's `if __name__ == "__main__"` block, after `unittest.main()`. They were therefore not members of the unittest class and were not collected by CI.
 - Moved those four methods back into `OwnershipCodegenTests` before the module entry point. This makes caller-pointer lowering, const-pointer readonly borrows, immutable caller rejection, and duplicate mutable-argument alias rejection real collected tests.
 - This is a test-coverage correction, not a compiler behavior change. The full CI gate must be rerun and pass before treating these four guarantees as validated.
+
+
+### Collected parameter ABI tests — follow-up
+
+- Once the previously misplaced tests were collected, CI ran **129 ownership tests** and exposed two brittle string assertions: generated C declarations contain a legal space between the pointer star and parameter identifier.
+- Updated both ABI assertions to match C whitespace rather than one formatting choice. The generated signatures themselves already use mutable pointer and readonly const-pointer forms; no compiler implementation change was needed.
+- The first corrected-test run failed only in these two assertions. A fresh full CI run is required for the corrected commit.

@@ -1909,7 +1909,7 @@ fn main()
     grow(values)
 end
 """)
-        self.assertIn("kol_array_t *_kol_xs_ref", code)
+        self.assertRegex(code, r"kol_array_t\s*\*\s*_kol_xs_ref")
         self.assertIn("#define _kol_xs (*_kol_xs_ref)", code)
         self.assertIn("_kol_fn_grow(&(_kol_values))", code)
 
@@ -1922,7 +1922,7 @@ fn main()
     print(inspect(values))
 end
 """)
-        self.assertIn("const kol_array_t *_kol_xs_ref", code)
+        self.assertRegex(code, r"const kol_array_t\s*\*\s*_kol_xs_ref")
         self.assertIn("_kol_fn_inspect(&(_kol_values))", code)
 
     def test_mut_parameter_requires_mut_caller_binding(self):
