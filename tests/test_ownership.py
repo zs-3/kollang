@@ -1948,5 +1948,44 @@ end
 """)
 
 
+    def test_struct_field_assignment_requires_mut_binding(self):
+        with self.assertRaisesRegex(
+            KolError,
+            "assign to a field or index through immutable binding 'record'",
+        ) as caught:
+            self.compile_source("""type Record
+    label: str
+end
+fn main()
+    let record = Record(label: "original owned label")
+    record.label = "replacement owned label"
+end
+""")
+        self.assertIn("declare 'record' with 'mut'", caught.exception.hint)
+
+    def test_mut_struct_field_assignment_releases_previous_owned_field(self):
+        code = self.compile_source("""type Record
+    label: str
+end
+fn main()
+    mut record = Record(label: "original owned label")
+    record.label = "replacement owned label"
+    print(record.label)
+end
+""")
+        self.assertIn("kol_str_drop", code)
+        self.assertIn("replacement owned label", code)
+
+    def test_mut_list_index_assignment_accepts_owned_element_replacement(self):
+        code = self.compile_source("""fn main()
+    mut values: [str] = ["original owned element"]
+    values[0] = "replacement owned element"
+    print(values[0])
+end
+""")
+        self.assertIn("kol_array_get", code)
+        self.assertIn("replacement owned element", code)
+
+
 if __name__ == "__main__":
     unittest.main()

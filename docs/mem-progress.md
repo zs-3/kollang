@@ -22,8 +22,8 @@ test modules.
 
 ## Latest verified CI checkpoint
 
-Workflow [46891788453](https://github.com/zs-3/kollang/actions/runs/46891788453)
-for commit `8b1dec822598375081fc3f1dc87ea7871b1bc535` completed successfully:
+Workflow [47351704386](https://github.com/zs-3/kollang/actions/runs/47351704386)
+for commit `2c17909c4a9b1741dd58e7748084fc0d344e6e65` completed successfully, including select-arm ownership/liveness regressions:
 compiler/ownership analysis tests, main suite, standard-library suite,
 strict ASan/TSan sweep, memory benchmarks, and build-concurrency benchmarks
 all passed.
@@ -47,7 +47,7 @@ No allocator/arena/slab optimization was added without measured evidence.
 
 ## Current follow-up
 
-- Expand direct data-flow regression coverage for select-arm control flow.
+- Add field/index mutation regression coverage for immutable and mutable bindings.
 - Continue auditing branch, loop, match, defer, and closure ownership edges.
 - Keep full compiler, stdlib, ASan, and TSan CI gates enabled; do not weaken
   sanitizer or correctness tests.
