@@ -1,0 +1,14 @@
+type Record
+    label: str
+end
+
+fn main()
+    mut record = Record(label: "original owned struct field payload")
+    record.label = "replacement owned struct field payload"
+
+    mut values: [str] = ["original owned list element payload"]
+    values[0] = "replacement owned list element payload"
+
+    print(record.label)
+    print(values[0])
+end

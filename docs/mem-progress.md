@@ -19,11 +19,14 @@ test modules.
   names and cleanup.
 - Integrated `tests/test_ownership*.py` and
   `tests/test_runtime_ownership.py` into `tests/run_tests.py`.
+- Added executable owned-value replacement regression for a mutable struct
+  string field and a mutable list string element. The fixture is included in
+  the normal and sanitizer memory-fixture sweeps.
 
 ## Latest verified CI checkpoint
 
-Workflow [47351704386](https://github.com/zs-3/kollang/actions/runs/47351704386)
-for commit `2c17909c4a9b1741dd58e7748084fc0d344e6e65` completed successfully, including select-arm ownership/liveness regressions:
+Workflow [48065506927](https://github.com/zs-3/kollang/actions/runs/48065506927)
+for commit `e46b482d23fdec4c3ad544910d1352a76b0a5bee` completed successfully:
 compiler/ownership analysis tests, main suite, standard-library suite,
 strict ASan/TSan sweep, memory benchmarks, and build-concurrency benchmarks
 all passed.
@@ -47,7 +50,7 @@ No allocator/arena/slab optimization was added without measured evidence.
 
 ## Current follow-up
 
-- Add field/index mutation regression coverage for immutable and mutable bindings.
 - Continue auditing branch, loop, match, defer, and closure ownership edges.
+- Expand runtime fixtures to cover repeated replacement and nested aggregates.
 - Keep full compiler, stdlib, ASan, and TSan CI gates enabled; do not weaken
   sanitizer or correctness tests.

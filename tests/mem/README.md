@@ -29,3 +29,4 @@ continue to pass output checks and sanitizer checks.
 | (r) string-list parameter reallocation | Mutating a string-list parameter with many owned strings, then reading caller length | Descriptor and element ownership remain valid |
 | (s) readonly list parameter mutation | Mutating a non-`mut` list parameter | Fixture is an expected compile error; sanitizer must not run generated C |
 | (t) readonly string-list parameter mutation | Mutating a non-`mut` string-list parameter | Fixture is an expected compile error; sanitizer must not run generated C |
+| (u) owned field/index replacement | Replace a string field in a struct and a string element in a list | Old values must be dropped exactly once; new values remain readable |
